@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { Sprout } from 'lucide-react';
 import './Footer.css';
 
 const Footer = ({ onGetStarted }) => {
@@ -46,10 +47,10 @@ const Footer = ({ onGetStarted }) => {
                 <strong>📧 Email:</strong> support@foodconnect.com
               </div>
               <div style={{ marginBottom: '15px' }}>
-                <strong>📞 Phone:</strong> 1-800-FOOD-CONNECT
+                <strong>📞 Phone:</strong> +91 1800-123-4567
               </div>
               <div style={{ marginBottom: '15px' }}>
-                <strong>⏰ Support Hours:</strong> Monday-Friday, 9 AM - 6 PM EST
+                <strong>⏰ Support Hours:</strong> Monday-Saturday, 9 AM - 6 PM IST
               </div>
               <p style={{ fontStyle: 'italic', color: '#666', marginTop: '20px' }}>
                 Response time: We typically respond within 24 hours
@@ -203,10 +204,10 @@ const Footer = ({ onGetStarted }) => {
               </p>
             </div>
             <div style={{ marginBottom: '15px' }}>
-              <strong>🍽️ Food Rescued:</strong> 50,000+ meals saved from waste
+              <strong>🍽️ Food Rescued:</strong> 10,000+ meals saved from waste
             </div>
             <div style={{ marginBottom: '15px' }}>
-              <strong>🤝 People Helped:</strong> 10,000+ individuals served
+              <strong>🤝 Active Users:</strong> 500+ donors and recipient organizations
             </div>
             <div style={{ marginBottom: '15px' }}>
               <strong>🏢 Active Partners:</strong> 200+ restaurants and food banks
@@ -239,7 +240,9 @@ const Footer = ({ onGetStarted }) => {
       <div className="container">
         <div className="footer-content">
           <div className="footer-brand">
-            <span className="footer-logo">🌱</span>
+            <span className="footer-logo-badge" aria-hidden="true">
+              <Sprout size={20} strokeWidth={2.2} />
+            </span>
             <div>
               <h3>FoodConnect</h3>
               <p>Reducing waste, feeding hope</p>
@@ -248,21 +251,21 @@ const Footer = ({ onGetStarted }) => {
           <div className="footer-links">
             <div className="footer-column">
               <h4>Platform</h4>
-              <a onClick={() => handlePlatformClick('features')}>Features</a>
-              <a onClick={() => handlePlatformClick('how-it-works')}>How it Works</a>
-              <a href="#get-started" onClick={onGetStarted}>Get Started</a>
+              <button type="button" className="footer-link-btn" onClick={() => handlePlatformClick('features')}>Features</button>
+              <button type="button" className="footer-link-btn" onClick={() => handlePlatformClick('how-it-works')}>How it Works</button>
+              <button type="button" className="footer-link-btn" onClick={onGetStarted}>Get Started</button>
             </div>
             <div className="footer-column">
               <h4>Community</h4>
-              <a onClick={() => handleCommunityClick('donor')}>For Donors</a>
-              <a onClick={() => handleCommunityClick('seeker')}>For Seekers</a>
-              <a onClick={() => handleCommunityClick('impact')}>Impact</a>
+              <button type="button" className="footer-link-btn" onClick={() => handleCommunityClick('donor')}>For Donors</button>
+              <button type="button" className="footer-link-btn" onClick={() => handleCommunityClick('seeker')}>For Seekers</button>
+              <button type="button" className="footer-link-btn" onClick={() => handleCommunityClick('impact')}>Impact</button>
             </div>
             <div className="footer-column">
               <h4>Support</h4>
-              <a onClick={() => handleSupportClick('help')}>Help Center</a>
-              <a onClick={() => handleSupportClick('contact')}>Contact</a>
-              <a onClick={() => handleSupportClick('about')}>About</a>
+              <button type="button" className="footer-link-btn" onClick={() => handleSupportClick('help')}>Help Center</button>
+              <button type="button" className="footer-link-btn" onClick={() => handleSupportClick('contact')}>Contact</button>
+              <button type="button" className="footer-link-btn" onClick={() => handleSupportClick('about')}>About</button>
             </div>
           </div>
         </div>

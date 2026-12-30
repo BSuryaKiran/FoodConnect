@@ -1,11 +1,26 @@
 import React, { useState, useEffect } from 'react';
+import {
+  Sprout,
+  LayoutDashboard,
+  ClipboardList,
+  Truck,
+  TrendingUp,
+  Handshake,
+  LogOut,
+  Menu,
+  X,
+  Plus,
+  User
+} from 'lucide-react';
 import './Dashboard.css';
 import './RecipientDashboard.css';
+import './AppShell.css';
 import NotificationBell from './NotificationBell.jsx';
 import MessageCenter from './MessageCenter.jsx';
+import ProfileSection from './ProfileSection.jsx';
 import { getDefaultReceivedFood, getDefaultSeekerNotifications, getDefaultSeekerMessages } from '../utils/defaultData.js';
 
-const SeekerDashboard = ({ user, onLogout }) => {
+const SeekerDashboard = ({ user, onLogout, onUpdateUser }) => {
   // State management for recipient organization dashboard
   const [requests, setRequests] = useState([]);
   const [receivedFood, setReceivedFood] = useState([]);
@@ -13,10 +28,12 @@ const SeekerDashboard = ({ user, onLogout }) => {
   const [notifications, setNotifications] = useState([]);
   const [messages, setMessages] = useState([]);
   const [showMessageCenter, setShowMessageCenter] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('overview');
   const [selectedRequest, setSelectedRequest] = useState(null);
   const [showDetailsModal, setShowDetailsModal] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [cancelTargetId, setCancelTargetId] = useState(null);
   const [pendingRequest, setPendingRequest] = useState(null);
   const [deliveryFee, setDeliveryFee] = useState(0);
   const [paymentMethod, setPaymentMethod] = useState('upi');
@@ -37,19 +54,35 @@ const SeekerDashboard = ({ user, onLogout }) => {
     distance: '5' // Distance in km for delivery fee calculation
   });
 
-  // Load data on component mount
+  // Load data on component mount (respects empty arrays for newly registered users)
   useEffect(() => {
     const userKey = user.email || user.id;
     const savedRequests = JSON.parse(localStorage.getItem(`seekerRequests_${userKey}`) || '[]');
-    const savedFood = getDefaultReceivedFood();
-    const savedNotifications = getDefaultSeekerNotifications();
-    const savedMessages = getDefaultSeekerMessages();
+    const storedFood = localStorage.getItem(`receivedFood_${userKey}`);
+    const storedNotifications = localStorage.getItem(`notifications_${userKey}`);
+    const storedMessages = localStorage.getItem(`messages_${userKey}`);
+
+    const savedFood = storedFood
+      ? JSON.parse(storedFood)
+      : user?.isNewUser
+        ? []
+        : getDefaultReceivedFood();
+    const savedNotifications = storedNotifications
+      ? JSON.parse(storedNotifications)
+      : user?.isNewUser
+        ? []
+        : getDefaultSeekerNotifications();
+    const savedMessages = storedMessages
+      ? JSON.parse(storedMessages)
+      : user?.isNewUser
+        ? []
+        : getDefaultSeekerMessages();
     
     setRequests(savedRequests);
     setReceivedFood(savedFood);
     setNotifications(savedNotifications);
     setMessages(savedMessages);
-  }, [user.email, user.id]);
+  }, [user.email, user.id, user.isNewUser]);
 
   // Handle form input changes
   const handleInputChange = (e) => {
@@ -246,26 +279,30 @@ const SeekerDashboard = ({ user, onLogout }) => {
 
   // Cancel request
   const handleCancelRequest = (requestId) => {
-    if (window.confirm('Are you sure you want to cancel this request?')) {
-      const userKey = user.email || user.id;
-      const updatedRequests = requests.map(req => 
-        req.id === requestId ? { ...req, status: 'Cancelled' } : req
-      );
-      setRequests(updatedRequests);
-      localStorage.setItem(`seekerRequests_${userKey}`, JSON.stringify(updatedRequests));
-      
-      // Add notification
-      const notification = {
-        id: Date.now(),
-        message: 'Request cancelled successfully',
-        timestamp: new Date().toLocaleString(),
-        type: 'warning'
-      };
-      setNotifications(prev => [notification, ...prev]);
-      
-      // Close details modal if open
-      setShowDetailsModal(false);
-    }
+    setCancelTargetId(requestId);
+  };
+
+  const confirmCancelRequest = () => {
+    if (cancelTargetId === null) return;
+    const userKey = user.email || user.id;
+    const updatedRequests = requests.map(req => 
+      req.id === cancelTargetId ? { ...req, status: 'Cancelled' } : req
+    );
+    setRequests(updatedRequests);
+    localStorage.setItem(`seekerRequests_${userKey}`, JSON.stringify(updatedRequests));
+    
+    // Add notification
+    const notification = {
+      id: Date.now(),
+      message: 'Request cancelled successfully',
+      timestamp: new Date().toLocaleString(),
+      type: 'warning'
+    };
+    setNotifications(prev => [notification, ...prev]);
+    
+    // Close details modal if open
+    setShowDetailsModal(false);
+    setCancelTargetId(null);
   };
 
   // Calculate dashboard statistics
@@ -278,21 +315,145 @@ const SeekerDashboard = ({ user, onLogout }) => {
     wasteReduced: receivedFood.reduce((sum, food) => sum + (food.quantity * 0.8), 0) // Assuming 80% would have been wasted
   };
 
+  const seekerTabMeta = {
+    overview: { title: 'Overview', subtitle: 'Your requests, pickups, and community impact' },
+    requests: { title: 'Food Requests', subtitle: 'Submit and track urgent food requirements' },
+    logistics: { title: 'Logistics', subtitle: 'Coordinate deliveries and pickup schedules' },
+    impact: { title: 'Impact & Reports', subtitle: 'Meals received and people served' },
+    community: { title: 'Community Network', subtitle: 'Donor partners, volunteers, and events' },
+    profile: { title: 'Profile', subtitle: 'View and update your organization details' }
+  };
+  const seekerMeta = seekerTabMeta[activeTab] || seekerTabMeta.overview;
+  const seekerInitials = (user?.name || 'RO')
+    .split(' ')
+    .map((part) => part[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+  const handleSelectSeekerTab = (tab) => {
+    setActiveTab(tab);
+    setSidebarOpen(false);
+  };
+
   return (
-    <div className="dashboard-container">
-      {/* Header - Consistent with Donor Dashboard */}
-      <header className="dashboard-header">
-        <div className="header-content">
-          <div className="header-left">
-            <span className="logo-icon">🏢</span>
+    <div className="fc-shell">
+      {sidebarOpen && (
+        <div
+          className="fc-sidebar-backdrop"
+          onClick={() => setSidebarOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Sidebar */}
+      <aside className={`fc-sidebar ${sidebarOpen ? 'open' : ''}`}>
+        <div className="fc-sidebar-header">
+          <div className="fc-brand">
+            <span className="fc-brand-badge" aria-hidden="true">
+              <Sprout size={18} strokeWidth={2.2} />
+            </span>
             <div>
-              <h1 className="dashboard-title">Recipient Organization Dashboard</h1>
-              <p className="dashboard-subtitle">Welcome back, {user?.name || 'Food Recipient'}!</p>
+              <div className="fc-brand-name">FoodConnect</div>
+              <span className="fc-role-pill">Recipient Org</span>
             </div>
           </div>
-          <div className="header-actions">
-            <NotificationBell 
-              notifications={notifications} 
+          <button
+            type="button"
+            className="fc-sidebar-close"
+            onClick={() => setSidebarOpen(false)}
+            aria-label="Close navigation"
+          >
+            <X size={20} />
+          </button>
+        </div>
+
+        <nav className="fc-sidebar-nav" aria-label="Recipient navigation">
+          <div className="fc-nav-label">Menu</div>
+          <button
+            type="button"
+            className={`fc-nav-item ${activeTab === 'overview' ? 'active' : ''}`}
+            onClick={() => handleSelectSeekerTab('overview')}
+          >
+            <LayoutDashboard size={18} />
+            <span>Overview</span>
+          </button>
+          <button
+            type="button"
+            className={`fc-nav-item ${activeTab === 'requests' ? 'active' : ''}`}
+            onClick={() => handleSelectSeekerTab('requests')}
+          >
+            <ClipboardList size={18} />
+            <span>Food Requests</span>
+          </button>
+          <button
+            type="button"
+            className={`fc-nav-item ${activeTab === 'logistics' ? 'active' : ''}`}
+            onClick={() => handleSelectSeekerTab('logistics')}
+          >
+            <Truck size={18} />
+            <span>Logistics</span>
+          </button>
+          <button
+            type="button"
+            className={`fc-nav-item ${activeTab === 'impact' ? 'active' : ''}`}
+            onClick={() => handleSelectSeekerTab('impact')}
+          >
+            <TrendingUp size={18} />
+            <span>Impact &amp; Reports</span>
+          </button>
+          <button
+            type="button"
+            className={`fc-nav-item ${activeTab === 'community' ? 'active' : ''}`}
+            onClick={() => handleSelectSeekerTab('community')}
+          >
+            <Handshake size={18} />
+            <span>Community Network</span>
+          </button>
+          <button
+            type="button"
+            className={`fc-nav-item ${activeTab === 'profile' ? 'active' : ''}`}
+            onClick={() => handleSelectSeekerTab('profile')}
+          >
+            <User size={18} />
+            <span>Profile</span>
+          </button>
+        </nav>
+
+        <div className="fc-sidebar-footer">
+          <div className="fc-user-card">
+            <span className="fc-avatar" aria-hidden="true">{seekerInitials}</span>
+            <div className="fc-user-meta">
+              <div className="fc-user-name">{user?.name || 'Recipient Org'}</div>
+              <div className="fc-user-email">{user?.email}</div>
+            </div>
+          </div>
+          <button type="button" onClick={onLogout} className="fc-logout-btn">
+            <LogOut size={16} /> Sign Out
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <div className="fc-main">
+        <header className="fc-topbar">
+          <div className="fc-topbar-left">
+            <button
+              type="button"
+              className="fc-menu-btn"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Open navigation"
+            >
+              <Menu size={20} />
+            </button>
+            <div>
+              <h1 className="fc-page-title">{seekerMeta.title}</h1>
+              <p className="fc-page-subtitle">{seekerMeta.subtitle}</p>
+            </div>
+          </div>
+
+          <div className="fc-topbar-actions">
+            <NotificationBell
+              notifications={notifications}
               onMarkAsRead={(id) => {}}
               onClearAll={() => {}}
             />
@@ -301,48 +462,18 @@ const SeekerDashboard = ({ user, onLogout }) => {
               onMarkAsRead={handleMarkMessageAsRead}
               onDeleteMessage={handleDeleteMessage}
             />
-            <button onClick={onLogout} className="btn btn-outline logout-btn">
-              Logout
+            <button
+              type="button"
+              className="fc-cta-btn"
+              onClick={() => setShowModal(true)}
+            >
+              <Plus size={16} strokeWidth={2.4} />
+              <span className="fc-cta-label">New Request</span>
             </button>
           </div>
-        </div>
-      </header>
+        </header>
 
-      {/* Main Content */}
-      <main className="dashboard-main container">
-        {/* Navigation Tabs */}
-        <nav className="dashboard-nav">
-          <button 
-            className={activeTab === 'overview' ? 'active' : ''}
-            onClick={() => setActiveTab('overview')}
-          >
-            📊 Overview
-          </button>
-          <button 
-            className={activeTab === 'requests' ? 'active' : ''}
-            onClick={() => setActiveTab('requests')}
-          >
-            📋 Food Requests
-          </button>
-          <button 
-            className={activeTab === 'logistics' ? 'active' : ''}
-            onClick={() => setActiveTab('logistics')}
-          >
-            🚚 Logistics
-          </button>
-          <button 
-            className={activeTab === 'impact' ? 'active' : ''}
-            onClick={() => setActiveTab('impact')}
-          >
-            📈 Impact & Reports
-          </button>
-          <button 
-            className={activeTab === 'community' ? 'active' : ''}
-            onClick={() => setActiveTab('community')}
-          >
-            🤝 Community Network
-          </button>
-        </nav>
+        <main className="fc-content" key={activeTab}>
 
         {/* Overview Tab */}
         {activeTab === 'overview' && (
@@ -1001,7 +1132,12 @@ const SeekerDashboard = ({ user, onLogout }) => {
             </section>
           </>
         )}
-      </main>
+
+        {activeTab === 'profile' && (
+          <ProfileSection user={user} onUpdateUser={onUpdateUser} />
+        )}
+        </main>
+      </div>
 
       {/* Create Request Modal */}
       {showModal && (
@@ -1422,6 +1558,44 @@ const SeekerDashboard = ({ user, onLogout }) => {
                   Close
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Cancel Request Modal */}
+      {cancelTargetId !== null && (
+        <div className="modal-overlay" onClick={() => setCancelTargetId(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="cancel-request-title">
+            <div className="modal-header">
+              <h3 id="cancel-request-title" className="modal-title">Cancel Request</h3>
+              <button
+                type="button"
+                onClick={() => setCancelTargetId(null)}
+                className="modal-close"
+                aria-label="Close modal"
+              >
+                ×
+              </button>
+            </div>
+            <p style={{ marginBottom: '1.5rem', color: 'var(--dark-gray)' }}>
+              Are you sure you want to cancel this food request?
+            </p>
+            <div className="modal-actions">
+              <button
+                type="button"
+                onClick={() => setCancelTargetId(null)}
+                className="btn btn-outline"
+              >
+                Keep Request
+              </button>
+              <button
+                type="button"
+                onClick={confirmCancelRequest}
+                className="btn btn-danger"
+              >
+                Cancel Request
+              </button>
             </div>
           </div>
         </div>

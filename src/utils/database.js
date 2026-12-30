@@ -37,7 +37,6 @@ export const getAllUsers = () => {
 export const saveUsers = (users) => {
   try {
     localStorage.setItem(DB_KEYS.USERS, JSON.stringify(users));
-    console.log('✅ Users database updated');
   } catch (error) {
     console.error('Error saving users:', error);
   }
@@ -76,7 +75,6 @@ export const registerUser = (userData) => {
 
   users.push(newUser);
   saveUsers(users);
-  console.log('✅ User registered:', newUser.email);
   return newUser;
 };
 
@@ -114,7 +112,6 @@ export const updateUserProfile = (userId, updates) => {
       updatedAt: new Date().toISOString()
     };
     saveUsers(users);
-    console.log('✅ User profile updated:', userId);
     return users[userIndex];
   }
   return null;
@@ -145,7 +142,6 @@ export const getUserDonations = (userKey) => {
 export const saveUserDonations = (userKey, donations) => {
   try {
     localStorage.setItem(`donations_${userKey}`, JSON.stringify(donations));
-    console.log('✅ Donations saved for user:', userKey);
   } catch (error) {
     console.error('Error saving donations:', error);
   }
@@ -166,7 +162,6 @@ export const addDonation = (userKey, donation) => {
   };
   donations.push(newDonation);
   saveUserDonations(userKey, donations);
-  console.log('✅ Donation added:', newDonation.id);
   return newDonation;
 };
 
@@ -184,7 +179,6 @@ export const updateDonationStatus = (userKey, donationId, status) => {
     donations[index].status = status;
     donations[index].updatedAt = new Date().toISOString();
     saveUserDonations(userKey, donations);
-    console.log('✅ Donation status updated:', donationId, status);
   }
 };
 
@@ -197,7 +191,6 @@ export const deleteDonation = (userKey, donationId) => {
   const donations = getUserDonations(userKey);
   const filtered = donations.filter(d => d.id !== donationId);
   saveUserDonations(userKey, filtered);
-  console.log('✅ Donation deleted:', donationId);
 };
 
 // ==================== REQUESTS MANAGEMENT ====================
@@ -225,7 +218,6 @@ export const getUserRequests = (userKey) => {
 export const saveUserRequests = (userKey, requests) => {
   try {
     localStorage.setItem(`seekerRequests_${userKey}`, JSON.stringify(requests));
-    console.log('✅ Requests saved for user:', userKey);
   } catch (error) {
     console.error('Error saving requests:', error);
   }
@@ -246,7 +238,6 @@ export const addRequest = (userKey, request) => {
   };
   requests.push(newRequest);
   saveUserRequests(userKey, requests);
-  console.log('✅ Request added:', newRequest.id);
   return newRequest;
 };
 
@@ -264,7 +255,6 @@ export const updateRequestStatus = (userKey, requestId, status) => {
     requests[index].status = status;
     requests[index].updatedAt = new Date().toISOString();
     saveUserRequests(userKey, requests);
-    console.log('✅ Request status updated:', requestId, status);
   }
 };
 
@@ -277,7 +267,6 @@ export const deleteRequest = (userKey, requestId) => {
   const requests = getUserRequests(userKey);
   const filtered = requests.filter(r => r.id !== requestId);
   saveUserRequests(userKey, filtered);
-  console.log('✅ Request deleted:', requestId);
 };
 
 // ==================== MESSAGES MANAGEMENT ====================
@@ -305,7 +294,6 @@ export const getUserMessages = (userKey) => {
 export const saveUserMessages = (userKey, messages) => {
   try {
     localStorage.setItem(`messages_${userKey}`, JSON.stringify(messages));
-    console.log('✅ Messages saved for user:', userKey);
   } catch (error) {
     console.error('Error saving messages:', error);
   }
@@ -327,7 +315,6 @@ export const addMessage = (userKey, message) => {
   };
   messages.unshift(newMessage);
   saveUserMessages(userKey, messages);
-  console.log('✅ Message added:', newMessage.id);
   return newMessage;
 };
 
@@ -343,7 +330,6 @@ export const markMessageAsRead = (userKey, messageId) => {
   if (index !== -1) {
     messages[index].read = true;
     saveUserMessages(userKey, messages);
-    console.log('✅ Message marked as read:', messageId);
   }
 };
 
@@ -356,7 +342,6 @@ export const deleteMessage = (userKey, messageId) => {
   const messages = getUserMessages(userKey);
   const filtered = messages.filter(m => m.id !== messageId);
   saveUserMessages(userKey, filtered);
-  console.log('✅ Message deleted:', messageId);
 };
 
 // ==================== NOTIFICATIONS MANAGEMENT ====================
@@ -384,7 +369,6 @@ export const getUserNotifications = (userKey) => {
 export const saveUserNotifications = (userKey, notifications) => {
   try {
     localStorage.setItem(`notifications_${userKey}`, JSON.stringify(notifications));
-    console.log('✅ Notifications saved for user:', userKey);
   } catch (error) {
     console.error('Error saving notifications:', error);
   }
@@ -406,7 +390,6 @@ export const addNotification = (userKey, notification) => {
   };
   notifications.unshift(newNotification);
   saveUserNotifications(userKey, notifications);
-  console.log('✅ Notification added:', newNotification.id);
   return newNotification;
 };
 
@@ -422,7 +405,6 @@ export const markNotificationAsRead = (userKey, notificationId) => {
   if (index !== -1) {
     notifications[index].read = true;
     saveUserNotifications(userKey, notifications);
-    console.log('✅ Notification marked as read:', notificationId);
   }
 };
 
@@ -432,7 +414,6 @@ export const markNotificationAsRead = (userKey, notificationId) => {
  */
 export const clearAllNotifications = (userKey) => {
   saveUserNotifications(userKey, []);
-  console.log('✅ All notifications cleared for user:', userKey);
 };
 
 // ==================== DATABASE UTILITIES ====================
@@ -488,33 +469,25 @@ export const exportDatabase = () => {
     };
   });
 
-  console.log('✅ Database exported');
   return data;
 };
 
 /**
- * Clear entire database (use with caution)
+ * Clear entire local database (use with caution)
  */
 export const clearDatabase = () => {
-  if (window.confirm('⚠️ Are you sure you want to clear the entire database? This action cannot be undone!')) {
-    Object.values(DB_KEYS).forEach(key => {
-      localStorage.removeItem(key);
-    });
-    
-    // Clear user-specific data
-    const users = getAllUsers();
-    users.forEach(user => {
-      const userKey = user.email || user.id;
-      localStorage.removeItem(`donations_${userKey}`);
-      localStorage.removeItem(`seekerRequests_${userKey}`);
-      localStorage.removeItem(`messages_${userKey}`);
-      localStorage.removeItem(`notifications_${userKey}`);
-    });
-    
-    console.log('✅ Database cleared');
-    alert('Database cleared successfully!');
-    window.location.reload();
-  }
+  const users = getAllUsers();
+  Object.values(DB_KEYS).forEach(key => {
+    localStorage.removeItem(key);
+  });
+
+  users.forEach(user => {
+    const userKey = user.email || user.id;
+    localStorage.removeItem(`donations_${userKey}`);
+    localStorage.removeItem(`seekerRequests_${userKey}`);
+    localStorage.removeItem(`messages_${userKey}`);
+    localStorage.removeItem(`notifications_${userKey}`);
+  });
 };
 
 /**

@@ -6,24 +6,26 @@ require('dotenv').config();
 
 const app = express();
 
-// CORS Configuration - Allow GitHub Pages and localhost
-const allowedOrigins = [
+// CORS Configuration - Allow configured origins (comma-separated in CORS_ORIGINS)
+const defaultOrigins = [
   'https://bsuryakiran.github.io',
   'http://localhost:5173',
   'http://localhost:5000',
   'http://localhost:3000'
 ];
+const allowedOrigins = process.env.CORS_ORIGINS
+  ? process.env.CORS_ORIGINS.split(',').map((origin) => origin.trim()).filter(Boolean)
+  : defaultOrigins;
 
 app.use(cors({
   origin: function(origin, callback) {
-    // Allow requests with no origin (mobile apps, Postman, etc.)
+    // Allow requests with no origin (mobile apps, Postman, curl)
     if (!origin) return callback(null, true);
     
-    if (allowedOrigins.indexOf(origin) !== -1) {
-      callback(null, true);
-    } else {
-      callback(null, true); // Allow all origins for now (remove in production)
+    if (allowedOrigins.includes(origin)) {
+      return callback(null, true);
     }
+    return callback(new Error(`CORS policy blocked origin: ${origin}`));
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -32,15 +34,16 @@ app.use(cors({
 
 app.use(express.json());
 
-// MongoDB Connection
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb+srv://2400030150_db_user:qFaR7yZjL0PxfbyM@fedf.cxedbt.mongodb.net/foodconnect?retryWrites=true&w=majority';
+// MongoDB Connection (required via environment variable — never hardcode credentials)
+const MONGODB_URI = process.env.MONGODB_URI;
 
-mongoose.connect(MONGODB_URI, {
-  useNewUrlParser: true,
-  useUnifiedTopology: true,
-})
-.then(() => console.log('✅ Connected to MongoDB Atlas'))
-.catch((err) => console.error('❌ MongoDB connection error:', err));
+if (MONGODB_URI) {
+  mongoose.connect(MONGODB_URI)
+    .then(() => console.log('Connected to MongoDB Atlas'))
+    .catch((err) => console.error('MongoDB connection error:', err.message));
+} else {
+  console.warn('MONGODB_URI is not set. Add it to server/.env to enable database persistence.');
+}
 
 // Import Routes
 const authRoutes = require('./routes/auth');

@@ -1,7 +1,7 @@
 // Import React library and hooks for state management and side effects
 import React, { useState, useEffect } from 'react';
 // Import React Router components for navigation and routing
-import { BrowserRouter as Router, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 // Import all page components
 import Home from './components/Home.jsx';
 import Login from './components/Login.jsx';
@@ -25,6 +25,8 @@ function AppContent() {
   const [loading, setLoading] = useState(true);
   // Hook for programmatic navigation
   const navigate = useNavigate();
+  const location = useLocation();
+  const isDashboardRoute = location.pathname.includes('-dashboard');
 
   /**
    * Effect hook to check for existing user session on component mount
@@ -57,6 +59,15 @@ function AppContent() {
     setUser(userData);
     // Persist user session in localStorage for persistence across page refreshes
     localStorage.setItem('currentUser', JSON.stringify(userData));
+  };
+
+  /**
+   * Handle user profile update
+   * Updates session state and persists updated profile to localStorage
+   */
+  const handleUpdateUser = (updatedUser) => {
+    setUser(updatedUser);
+    localStorage.setItem('currentUser', JSON.stringify(updatedUser));
   };
 
   /**
@@ -129,7 +140,7 @@ function AppContent() {
             element={
               user && user.type === 'donor' ? (
                 // If user is logged in and is a donor, show donor dashboard
-                <DonorDashboard user={user} onLogout={handleLogout} />
+                <DonorDashboard user={user} onLogout={handleLogout} onUpdateUser={handleUpdateUser} />
               ) : (
                 // If not authorized, redirect to home
                 <Navigate to="/" replace />
@@ -142,7 +153,7 @@ function AppContent() {
             element={
               user && (user.type === 'seeker' || user.type === 'recipient') ? (
                 // If user is logged in and is a seeker or recipient, show seeker dashboard
-                <SeekerDashboard user={user} onLogout={handleLogout} />
+                <SeekerDashboard user={user} onLogout={handleLogout} onUpdateUser={handleUpdateUser} />
               ) : (
                 // If not authorized, redirect to home
                 <Navigate to="/" replace />
@@ -155,7 +166,7 @@ function AppContent() {
             element={
               user && user.type === 'admin' ? (
                 // If user is logged in and is an admin, show admin dashboard
-                <AdminDashboard user={user} onLogout={handleLogout} />
+                <AdminDashboard user={user} onLogout={handleLogout} onUpdateUser={handleUpdateUser} />
               ) : (
                 // If not authorized, redirect to home
                 <Navigate to="/" replace />
@@ -168,7 +179,7 @@ function AppContent() {
             element={
               user && user.type === 'analyst' ? (
                 // If user is logged in and is an analyst, show analyst dashboard
-                <DataAnalystDashboard user={user} onLogout={handleLogout} />
+                <DataAnalystDashboard user={user} onLogout={handleLogout} onUpdateUser={handleUpdateUser} />
               ) : (
                 // If not authorized, redirect to home
                 <Navigate to="/" replace />
@@ -179,8 +190,8 @@ function AppContent() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </div>
-      {/* Footer component displayed on all pages */}
-      <Footer onGetStarted={handleGetStarted} />
+      {/* Footer component displayed on public pages only */}
+      {!isDashboardRoute && <Footer onGetStarted={handleGetStarted} />}
     </div>
   );
 }

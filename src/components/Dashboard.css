@@ -1,6 +1,6 @@
 .dashboard-container {
   min-height: 100vh;
-  background: linear-gradient(135deg, var(--pale-green) 0%, var(--white) 100%);
+  background-color: var(--surface-canvas);
 }
 
 /* Header */
@@ -48,22 +48,20 @@
 }
 
 .btn.btn-outline.logout-btn {
-  background-color: transparent !important;
-  color: var(--white) !important;
-  border: 2px solid var(--white) !important;
+  background-color: transparent;
+  color: var(--white);
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
   font-size: 14px;
   padding: 8px 16px;
   white-space: nowrap;
   flex-shrink: 0;
-  opacity: 1 !important;
-  visibility: visible !important;
-  display: inline-block !important;
+  transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
 }
 
 .btn.btn-outline.logout-btn:hover {
-  background-color: var(--white) !important;
-  color: var(--primary-green) !important;
-  border-color: var(--white) !important;
+  background-color: var(--white);
+  color: var(--primary-green);
+  border-color: var(--white);
   transform: none;
 }
 
@@ -446,6 +444,62 @@
   .modal-actions {
     flex-direction: column;
   }
+}
+
+/* Consistent vector icon alignment across dashboards */
+.dashboard-logo-badge {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--white);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.dashboard-nav button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.stat-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--primary-green);
+}
+
+.insights-heading,
+.add-donation-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.notif-svg-success { color: var(--success); }
+.notif-svg-info { color: var(--info); }
+.notif-svg-warning { color: var(--warning); }
+.notif-svg-message { color: var(--primary-green); }
+
+/* Smooth modal, backdrop, and tab transitions */
+.modal {
+  animation: modalIn 0.24s var(--ease-out-expo) both;
+}
+
+.modal-overlay {
+  animation: fadeInBackdrop 0.2s ease-out both;
+}
+
+.dashboard-nav button:active {
+  transform: scale(0.98);
+}
+
+.dashboard-main > section,
+.tab-content {
+  animation: fadeIn 0.28s var(--ease-out-expo) both;
 }
 
 /* Animations for cards */

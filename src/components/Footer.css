@@ -19,8 +19,15 @@
   gap: var(--spacing-sm);
 }
 
-.footer-logo {
-  font-size: 32px;
+.footer-logo-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: rgba(129, 199, 132, 0.16);
+  color: var(--accent-green);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .footer-brand h3 {
@@ -47,8 +54,14 @@
   font-size: 16px;
 }
 
-.footer-column a {
+.footer-column a,
+.footer-link-btn {
   display: block;
+  width: 100%;
+  background: none;
+  border: none;
+  text-align: left;
+  font: inherit;
   color: var(--white);
   text-decoration: none;
   opacity: 0.8;
@@ -57,9 +70,17 @@
   cursor: pointer;
 }
 
-.footer-column a:hover {
+.footer-column a:hover,
+.footer-link-btn:hover {
   opacity: 1;
   color: var(--accent-green);
+}
+
+.footer-link-btn:focus-visible {
+  outline: 2px solid var(--accent-green);
+  outline-offset: 2px;
+  border-radius: 4px;
+  opacity: 1;
 }
 
 .footer-bottom {
@@ -99,6 +120,7 @@
   align-items: center;
   z-index: 1000;
   backdrop-filter: blur(4px);
+  animation: fadeInBackdrop 0.2s ease-out both;
 }
 
 .dialog-content {
@@ -110,7 +132,7 @@
   max-height: 80vh;
   overflow-y: auto;
   box-shadow: 0 20px 40px rgba(0, 0, 0, 0.15);
-  animation: fadeInScale 0.3s ease-out;
+  animation: modalIn 0.24s var(--ease-out-expo) both;
 }
 
 .dialog-header {

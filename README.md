@@ -46,13 +46,16 @@ The app will open at `http://localhost:3000`
 
 ### Demo Credentials
 
-**Donor Account:**
-- Email: `donor@example.com`
-- Password: `donor123`
+The app works immediately in demo mode **without MongoDB**. Use the **Fill Demo Credentials** button on the login screen for any role:
 
-**Seeker Account:**
-- Email: `seeker@example.com`
-- Password: `seeker123`
+| Role | Email | Password |
+| :--- | :--- | :--- |
+| **Food Donor** | `donor@example.com` | `donor123` |
+| **Recipient Org (Seeker)** | `seeker@example.com` | `seeker123` |
+| **Admin** | `admin@example.com` | `admin123` |
+| **Data Analyst** | `analyst@example.com` | `analyst123` |
+
+To connect MongoDB later, copy `server/.env.example` to `server/.env`, set `MONGODB_URI`, and run `npm start`.
 
 ## 🛠️ Tech Stack
 

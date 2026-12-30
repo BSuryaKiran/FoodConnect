@@ -1,8 +1,70 @@
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  Sprout,
+  ArrowLeft,
+  UtensilsCrossed,
+  Building2,
+  ShieldCheck,
+  LineChart,
+  CheckCircle2
+} from 'lucide-react';
 import './Login.css';
 import { authAPI } from '../services/api.js';
+import { findUserByEmail, registerUser, updateUserLogin } from '../utils/database.js';
+
+const DEMO_ACCOUNTS = {
+  donor: {
+    id: 'demo-donor-1',
+    type: 'donor',
+    email: 'donor@example.com',
+    password: 'donor123',
+    name: 'Green Valley Restaurant',
+    phone: '9876543210',
+    address: 'MG Road, Bengaluru, Karnataka',
+    organization: 'Green Valley Restaurant'
+  },
+  recipient: {
+    id: 'demo-recipient-1',
+    type: 'recipient',
+    email: 'seeker@example.com',
+    password: 'seeker123',
+    name: 'Goonj Community Center',
+    phone: '9876543211',
+    address: 'Connaught Place, New Delhi',
+    organization: 'Goonj Community Center'
+  },
+  admin: {
+    id: 'demo-admin-1',
+    type: 'admin',
+    email: 'admin@example.com',
+    password: 'admin123',
+    name: 'Platform Admin',
+    phone: '9876543212',
+    address: 'FoodConnect HQ, Hyderabad',
+    organization: 'FoodConnect'
+  },
+  analyst: {
+    id: 'demo-analyst-1',
+    type: 'analyst',
+    email: 'analyst@example.com',
+    password: 'analyst123',
+    name: 'Data Analyst',
+    phone: '9876543213',
+    address: 'Koramangala, Bengaluru',
+    organization: 'FoodConnect Analytics'
+  }
+};
+
+const ROLE_LABELS = {
+  donor: 'Food Donor',
+  recipient: 'Recipient Org',
+  admin: 'Admin',
+  analyst: 'Data Analyst'
+};
 
 const Login = ({ onLogin }) => {
+  const navigate = useNavigate();
   const [userType, setUserType] = useState('donor');
   const [isRegistering, setIsRegistering] = useState(false);
   const [formData, setFormData] = useState({
@@ -17,6 +79,8 @@ const Login = ({ onLogin }) => {
   const [isLoading, setIsLoading] = useState(false);
   const [showSuccessDialog, setShowSuccessDialog] = useState(false);
   const [successMessage, setSuccessMessage] = useState('');
+  const [isRedirecting, setIsRedirecting] = useState(false);
+  const [redirectRole, setRedirectRole] = useState('');
   const [passwordStrength, setPasswordStrength] = useState(0);
 
   const calculatePasswordStrength = (password) => {
@@ -124,6 +188,28 @@ const Login = ({ onLogin }) => {
     return Object.keys(newErrors).length === 0;
   };
 
+  const triggerLoginRedirect = (userData, message) => {
+    setSuccessMessage(message);
+    setRedirectRole(ROLE_LABELS[userData.type] || 'dashboard');
+    setIsRedirecting(true);
+    setShowSuccessDialog(true);
+    setTimeout(() => {
+      onLogin(userData);
+    }, 1150);
+  };
+
+  const initializeEmptyUserData = (email, type) => {
+    const key = email.toLowerCase();
+    if (type === 'donor') {
+      localStorage.setItem(`donations_${key}`, JSON.stringify([]));
+    } else if (type === 'recipient') {
+      localStorage.setItem(`seekerRequests_${key}`, JSON.stringify([]));
+      localStorage.setItem(`receivedFood_${key}`, JSON.stringify([]));
+    }
+    localStorage.setItem(`messages_${key}`, JSON.stringify([]));
+    localStorage.setItem(`notifications_${key}`, JSON.stringify([]));
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     
@@ -135,24 +221,56 @@ const Login = ({ onLogin }) => {
 
     try {
       if (isRegistering) {
-        // Register new user via API
-        const response = await authAPI.register({
-          email: formData.email,
-          password: formData.password,
-          name: formData.name,
-          phone: formData.phone,
-          address: formData.address,
-          organization: formData.organization,
-          type: userType
-        });
+        if (userType === 'admin') {
+          setErrors({ general: 'Admin accounts cannot be self-registered. Please sign in with admin credentials.' });
+          return;
+        }
+        const normalizedEmail = formData.email.trim().toLowerCase();
+        try {
+          // Register new user via API
+          const response = await authAPI.register({
+            email: normalizedEmail,
+            password: formData.password,
+            name: formData.name.trim(),
+            phone: formData.phone.trim(),
+            address: formData.address.trim(),
+            organization: formData.organization.trim(),
+            type: userType
+          });
 
-        if (response.success) {
-          console.log('✅ User registered:', response.user.email);
-          
-          // Registration successful
-          setSuccessMessage('Account registered successfully! Please sign in.');
+          if (response.success) {
+            initializeEmptyUserData(normalizedEmail, userType);
+            setSuccessMessage('Account registered successfully! Please sign in.');
+            setShowSuccessDialog(true);
+            setFormData({
+              email: '',
+              password: '',
+              name: '',
+              phone: '',
+              address: '',
+              organization: ''
+            });
+            setTimeout(() => {
+              setShowSuccessDialog(false);
+              setIsRegistering(false);
+            }, 2000);
+          }
+        } catch (apiError) {
+          // Fallback to local storage when backend/MongoDB is unavailable
+          console.warn('API unavailable, registering locally:', apiError.message);
+          registerUser({
+            email: normalizedEmail,
+            password: formData.password,
+            name: formData.name.trim(),
+            phone: formData.phone.trim(),
+            address: formData.address.trim(),
+            organization: formData.organization.trim(),
+            type: userType,
+            isNewUser: true
+          });
+          initializeEmptyUserData(normalizedEmail, userType);
+          setSuccessMessage('Account registered locally! Please sign in to start with a fresh dashboard.');
           setShowSuccessDialog(true);
-          // Reset form after successful registration
           setFormData({
             email: '',
             password: '',
@@ -167,33 +285,90 @@ const Login = ({ onLogin }) => {
           }, 2000);
         }
       } else {
-        // Sign in - authenticate user via API
-        const response = await authAPI.login({
-          email: formData.email,
-          password: formData.password,
-          userType: userType
-        });
+        const normalizedEmail = formData.email.trim().toLowerCase();
 
-        if (response.success) {
+        // Check built-in demo account for instant sign-in without MongoDB
+        const demoAccount = DEMO_ACCOUNTS[userType];
+        if (
+          demoAccount &&
+          normalizedEmail === demoAccount.email.toLowerCase() &&
+          formData.password === demoAccount.password
+        ) {
           const userData = {
-            type: response.user.type,
-            email: response.user.email,
-            name: response.user.name,
-            phone: response.user.phone,
-            address: response.user.address,
-            organization: response.user.organization,
-            id: response.user.id
+            type: demoAccount.type,
+            email: demoAccount.email,
+            name: demoAccount.name,
+            phone: demoAccount.phone,
+            address: demoAccount.address,
+            organization: demoAccount.organization,
+            id: demoAccount.id
           };
+          triggerLoginRedirect(userData, 'Welcome back!');
+          return;
+        }
 
-          console.log('✅ User logged in:', { email: userData.email, name: userData.name, type: userData.type });
-          
-          setSuccessMessage('Signed in successfully!');
-          setShowSuccessDialog(true);
-          // After showing dialog, proceed to login
-          setTimeout(() => {
-            setShowSuccessDialog(false);
-            onLogin(userData);
-          }, 1500);
+        // Check if user accidentally entered another role's demo email
+        const otherDemo = Object.values(DEMO_ACCOUNTS).find(
+          (acc) => acc.email.toLowerCase() === normalizedEmail
+        );
+        if (otherDemo && otherDemo.type !== userType) {
+          setErrors({
+            general: `This demo account is for ${ROLE_LABELS[otherDemo.type]}. Please select that role above.`
+          });
+          return;
+        }
+
+        // Sign in - authenticate user via API, with localStorage fallback
+        try {
+          const response = await authAPI.login({
+            email: formData.email,
+            password: formData.password,
+            userType: userType
+          });
+
+          if (response.success) {
+            const userData = {
+              type: response.user.type,
+              email: response.user.email,
+              name: response.user.name,
+              phone: response.user.phone,
+              address: response.user.address,
+              organization: response.user.organization,
+              id: response.user.id
+            };
+
+            triggerLoginRedirect(userData, 'Welcome back!');
+          }
+        } catch (apiError) {
+          // Fallback to localStorage users when backend/MongoDB is unavailable
+          console.warn('API unavailable, checking local users:', apiError.message);
+          const localUser = findUserByEmail(normalizedEmail);
+          if (localUser) {
+            if (localUser.type !== userType) {
+              setErrors({
+                general: `This account is registered as ${ROLE_LABELS[localUser.type] || localUser.type}. Please select the correct user type.`
+              });
+              return;
+            }
+            if (localUser.password !== formData.password) {
+              setErrors({ general: 'Incorrect password' });
+              return;
+            }
+            updateUserLogin(normalizedEmail);
+            const userData = {
+              type: localUser.type,
+              email: localUser.email,
+              name: localUser.name,
+              phone: localUser.phone,
+              address: localUser.address,
+              organization: localUser.organization,
+              id: localUser.id,
+              isNewUser: Boolean(localUser.isNewUser)
+            };
+            triggerLoginRedirect(userData, 'Welcome back!');
+            return;
+          }
+          throw apiError;
         }
       }
     } catch (error) {
@@ -202,6 +377,23 @@ const Login = ({ onLogin }) => {
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleFillDemoCredentials = (role = userType) => {
+    const account = DEMO_ACCOUNTS[role];
+    if (!account) return;
+    setUserType(role);
+    setIsRegistering(false);
+    setFormData({
+      email: account.email,
+      password: account.password,
+      name: '',
+      phone: '',
+      address: '',
+      organization: ''
+    });
+    setErrors({});
+    setPasswordStrength(0);
   };
 
   const toggleMode = () => {
@@ -229,14 +421,16 @@ const Login = ({ onLogin }) => {
         <div className="header-nav">
           <button 
             className="back-home-btn"
-            onClick={() => window.location.href = '/food-management/'}
+            onClick={() => navigate('/')}
             type="button"
           >
-            ← Back to Home
+            <ArrowLeft size={16} /> Back to Home
           </button>
         </div>
         <div className="logo">
-          <span className="logo-icon">🌱</span>
+          <span className="logo-badge" aria-hidden="true">
+            <Sprout size={24} strokeWidth={2.2} />
+          </span>
           <h1>FoodConnect</h1>
         </div>
         <p className="tagline">Reduce food wastage, improve food security</p>
@@ -266,7 +460,7 @@ const Login = ({ onLogin }) => {
                 setPasswordStrength(0);
               }}
             >
-              <span className="type-icon">🍽️</span>
+              <span className="type-icon" aria-hidden="true"><UtensilsCrossed size={20} /></span>
               <span>Food Donor</span>
             </button>
             <button
@@ -286,7 +480,7 @@ const Login = ({ onLogin }) => {
                 setPasswordStrength(0);
               }}
             >
-              <span className="type-icon">🏛️</span>
+              <span className="type-icon" aria-hidden="true"><Building2 size={20} /></span>
               <span>Recipient Org</span>
             </button>
             <button
@@ -294,6 +488,7 @@ const Login = ({ onLogin }) => {
               className={`type-btn ${userType === 'admin' ? 'active' : ''}`}
               onClick={() => {
                 setUserType('admin');
+                setIsRegistering(false);
                 setFormData({
                   email: '',
                   password: '',
@@ -306,7 +501,7 @@ const Login = ({ onLogin }) => {
                 setPasswordStrength(0);
               }}
             >
-              <span className="type-icon">👥</span>
+              <span className="type-icon" aria-hidden="true"><ShieldCheck size={20} /></span>
               <span>Admin</span>
             </button>
             <button
@@ -326,10 +521,31 @@ const Login = ({ onLogin }) => {
                 setPasswordStrength(0);
               }}
             >
-              <span className="type-icon">📊</span>
+              <span className="type-icon" aria-hidden="true"><LineChart size={20} /></span>
               <span>Data Analyst</span>
             </button>
           </div>
+
+          {/* Demo Credentials Helper (Available for all roles) */}
+          {!isRegistering && (
+            <div className="demo-credentials-box">
+              <div className="demo-credentials-header">
+                <span className="demo-credentials-title">Demo Credentials — {ROLE_LABELS[userType]}</span>
+                <span className="demo-mode-badge">No MongoDB needed</span>
+              </div>
+              <div className="demo-credentials-info">
+                <div><strong>Email:</strong> <code>{DEMO_ACCOUNTS[userType].email}</code></div>
+                <div><strong>Password:</strong> <code>{DEMO_ACCOUNTS[userType].password}</code></div>
+              </div>
+              <button
+                type="button"
+                className="btn-fill-demo"
+                onClick={() => handleFillDemoCredentials(userType)}
+              >
+                Fill Demo Credentials
+              </button>
+            </div>
+          )}
 
           {/* Login/Register Form */}
           <form onSubmit={handleSubmit} className="login-form" noValidate>
@@ -506,24 +722,47 @@ const Login = ({ onLogin }) => {
               {isLoading ? (isRegistering ? 'Creating Account...' : 'Signing in...') : (isRegistering ? 'Register' : 'Sign In')}
             </button>
 
-            <button
-              type="button"
-              className="btn btn-outline toggle-btn"
-              onClick={toggleMode}
-            >
-              {isRegistering ? 'Already have an account? Sign In' : 'Don\'t have an account? Register'}
-            </button>
+            {userType !== 'admin' && (
+              <button
+                type="button"
+                className="btn btn-outline toggle-btn"
+                onClick={toggleMode}
+              >
+                {isRegistering ? 'Already have an account? Sign In' : 'Don\'t have an account? Register'}
+              </button>
+            )}
           </form>
 
         </section>
 
-        {/* Success Dialog */}
-        {showSuccessDialog && (
+        {/* Animated Sign-In Redirect Overlay / Registration Dialog */}
+        {showSuccessDialog && isRedirecting ? (
+          <div className="redirect-overlay" role="status" aria-live="polite">
+            <div className="redirect-card">
+              <div className="redirect-check-wrap" aria-hidden="true">
+                <span className="redirect-ring" />
+                <svg className="redirect-checkmark" viewBox="0 0 52 52">
+                  <circle className="redirect-circle" cx="26" cy="26" r="24" fill="none" />
+                  <path className="redirect-tick" fill="none" d="M14.5 27l7.5 7.5 15.5-16" />
+                </svg>
+              </div>
+              <h3 className="redirect-title">{successMessage}</h3>
+              <p className="redirect-subtitle">
+                Redirecting to your {redirectRole} dashboard…
+              </p>
+              <div className="redirect-progress">
+                <div className="redirect-progress-bar" />
+              </div>
+            </div>
+          </div>
+        ) : showSuccessDialog && (
           <div className="dialog-overlay" onClick={closeSuccessDialog}>
             <div className="dialog-content" onClick={(e) => e.stopPropagation()}>
-              <div className="success-icon">✅</div>
+              <div className="success-icon" aria-hidden="true">
+                <CheckCircle2 size={44} strokeWidth={2} />
+              </div>
               <h3>{successMessage}</h3>
-              <button className="btn btn-primary" onClick={closeSuccessDialog}>
+              <button type="button" className="btn btn-primary" onClick={closeSuccessDialog}>
                 OK
               </button>
             </div>
