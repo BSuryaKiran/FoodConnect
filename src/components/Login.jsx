@@ -526,27 +526,6 @@ const Login = ({ onLogin }) => {
             </button>
           </div>
 
-          {/* Demo Credentials Helper (Available for all roles) */}
-          {!isRegistering && (
-            <div className="demo-credentials-box">
-              <div className="demo-credentials-header">
-                <span className="demo-credentials-title">Demo Credentials — {ROLE_LABELS[userType]}</span>
-                <span className="demo-mode-badge">No MongoDB needed</span>
-              </div>
-              <div className="demo-credentials-info">
-                <div><strong>Email:</strong> <code>{DEMO_ACCOUNTS[userType].email}</code></div>
-                <div><strong>Password:</strong> <code>{DEMO_ACCOUNTS[userType].password}</code></div>
-              </div>
-              <button
-                type="button"
-                className="btn-fill-demo"
-                onClick={() => handleFillDemoCredentials(userType)}
-              >
-                Fill Demo Credentials
-              </button>
-            </div>
-          )}
-
           {/* Login/Register Form */}
           <form onSubmit={handleSubmit} className="login-form" noValidate>
             {errors.general && (

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Sprout,
   ShieldCheck,
@@ -21,24 +21,99 @@ import {
   Menu,
   X,
   Inbox,
-  User
+  User,
+  Activity,
+  Download,
+  RefreshCw,
+  Search,
+  Database,
+  Clock,
+  Flag,
+  Send
 } from 'lucide-react';
 import NotificationBell from './NotificationBell.jsx';
 import ProfileSection from './ProfileSection.jsx';
+import { getAllUsers } from '../utils/database.js';
+import {
+  getSharedDonations,
+  getSharedRequests,
+  getSharedReports,
+  updateSharedReport,
+  subscribeToSync
+} from '../utils/sharedStore.js';
 import './Dashboard.css';
 import './AppShell.css';
 
 const TAB_META = {
   overview: { title: 'Platform Overview', subtitle: 'Real-time health, users, and food rescue metrics' },
+  monitoring: { title: 'Live Monitoring', subtitle: 'Inspect real-time users, donations, requests, and audit logs' },
   users: { title: 'User Management', subtitle: 'Review organization approvals and recent activity' },
   content: { title: 'Content Moderation', subtitle: 'Inspect flagged items and system alerts' },
   messages: { title: 'Messages', subtitle: 'Platform announcements and support threads' },
   profile: { title: 'Profile', subtitle: 'View and update your administrator account details' }
 };
 
+const getStorageUsageKB = () => {
+  try {
+    let totalBytes = 0;
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      const val = localStorage.getItem(key) || '';
+      totalBytes += (key.length + val.length) * 2;
+    }
+    return (totalBytes / 1024).toFixed(1);
+  } catch {
+    return '0.0';
+  }
+};
+
 const AdminDashboard = ({ user, onLogout, onUpdateUser }) => {
   const [activeTab, setActiveTab] = useState('overview');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [monitorView, setMonitorView] = useState('donations');
+  const [monitorSearch, setMonitorSearch] = useState('');
+
+  // Real-time platform snapshots from localStorage
+  const [liveUsers, setLiveUsers] = useState([]);
+  const [liveDonations, setLiveDonations] = useState([]);
+  const [liveRequests, setLiveRequests] = useState([]);
+  const [liveReports, setLiveReports] = useState([]);
+  const [reportDrafts, setReportDrafts] = useState({});
+  const [storageKB, setStorageKB] = useState('0.0');
+  const [lastRefreshed, setLastRefreshed] = useState(new Date().toLocaleTimeString('en-IN'));
+
+  const [auditLog, setAuditLog] = useState([
+    { id: 1, action: 'Admin session initialized', actor: user.name, time: new Date().toLocaleTimeString('en-IN') }
+  ]);
+
+  const appendAudit = (action) => {
+    setAuditLog((prev) => [
+      { id: Date.now(), action, actor: user.name, time: new Date().toLocaleTimeString('en-IN') },
+      ...prev.slice(0, 19)
+    ]);
+  };
+
+  const refreshLiveData = (recordAudit = false) => {
+    setLiveUsers(getAllUsers());
+    setLiveDonations(getSharedDonations());
+    setLiveRequests(getSharedRequests());
+    setLiveReports(getSharedReports());
+    try {
+      const adminNotifs = JSON.parse(localStorage.getItem('notifications_admin@example.com') || '[]');
+      if (adminNotifs.length > 0) setNotifications(adminNotifs);
+    } catch {
+      // ignore parse errors
+    }
+    setStorageKB(getStorageUsageKB());
+    setLastRefreshed(new Date().toLocaleTimeString('en-IN'));
+    if (recordAudit) appendAudit('Refreshed live monitoring snapshot');
+  };
+
+  useEffect(() => {
+    refreshLiveData(false);
+    return subscribeToSync(() => refreshLiveData(false));
+  }, []);
+
   const [notifications, setNotifications] = useState([
     {
       id: 1,
@@ -57,12 +132,13 @@ const AdminDashboard = ({ user, onLogout, onUpdateUser }) => {
       read: false
     }
   ]);
+
   const [messages, setMessages] = useState([
     {
       id: 1,
       from: 'System',
       subject: 'Platform Update',
-      message: 'New analytics and demo mode workflows have been deployed across all 4 roles.',
+      message: 'Live monitoring, cross-role real-time sync, and demo mode workflows are active across all 4 roles.',
       timestamp: new Date().toLocaleString('en-IN'),
       read: false
     },
@@ -122,6 +198,15 @@ const AdminDashboard = ({ user, onLogout, onUpdateUser }) => {
     [messages, selectedMessageId]
   );
 
+  const totalLiveWeight = useMemo(
+    () =>
+      liveDonations.reduce((sum, d) => {
+        const qty = parseFloat(d.quantity) || 0;
+        return sum + (d.unit === 'g' ? qty / 1000 : qty);
+      }, 0),
+    [liveDonations]
+  );
+
   const handleUserApproval = (userId, approved) => {
     const target = userManagement.pendingApprovals.find((u) => u.id === userId);
     setUserManagement((prev) => ({
@@ -139,13 +224,38 @@ const AdminDashboard = ({ user, onLogout, onUpdateUser }) => {
           ]
         : prev.recentActivity
     }));
+    if (target) {
+      appendAudit(`${approved ? 'Approved' : 'Rejected'} ${target.name} (${target.type})`);
+    }
   };
 
-  const handleContentAction = (contentId) => {
+  const handleContentAction = (contentId, actionLabel = 'Reviewed') => {
+    const target = contentModeration.flaggedContent.find((i) => i.id === contentId);
     setContentModeration((prev) => ({
       ...prev,
       flaggedContent: prev.flaggedContent.filter((item) => item.id !== contentId)
     }));
+    if (target) {
+      appendAudit(`${actionLabel} flagged ${target.type}: "${target.title}"`);
+    }
+  };
+
+  const handleExportSnapshot = () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      registeredUsers: liveUsers,
+      sharedDonations: liveDonations,
+      sharedRequests: liveRequests,
+      auditLog
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `foodconnect-snapshot-${new Date().toISOString().slice(0, 10)}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+    appendAudit('Exported platform JSON snapshot');
   };
 
   const handleMarkMessageAsRead = (messageId) => {
@@ -160,22 +270,79 @@ const AdminDashboard = ({ user, onLogout, onUpdateUser }) => {
       if (selectedMessageId === messageId) setSelectedMessageId(next[0]?.id || null);
       return next;
     });
+    appendAudit('Deleted a platform message');
   };
 
   const handleMarkNotificationAsRead = (notificationId) => {
-    setNotifications((prev) =>
-      prev.map((notif) => (notif.id === notificationId ? { ...notif, read: true } : notif))
-    );
+    setNotifications((prev) => {
+      const next = prev.map((notif) => (notif.id === notificationId ? { ...notif, read: true } : notif));
+      localStorage.setItem('notifications_admin@example.com', JSON.stringify(next));
+      return next;
+    });
   };
 
   const handleClearAllNotifications = () => {
     setNotifications([]);
+    localStorage.setItem('notifications_admin@example.com', JSON.stringify([]));
+  };
+
+  const openReportsCount = useMemo(
+    () => liveReports.filter((r) => r.status === 'Open' || r.status === 'In Review').length,
+    [liveReports]
+  );
+
+  const handleReportStatusChange = (reportId, nextStatus) => {
+    const updated = updateSharedReport(reportId, { status: nextStatus, adminUser: user });
+    if (updated) {
+      setLiveReports(getSharedReports());
+      appendAudit(`Set report "${updated.subCategory}" status to ${nextStatus}`);
+    }
+  };
+
+  const handleSendReportReply = (report) => {
+    const text = (reportDrafts[report.id] || '').trim();
+    if (!text) return;
+    const updated = updateSharedReport(report.id, {
+      status: report.status === 'Open' ? 'In Review' : report.status,
+      replyText: text,
+      adminUser: user
+    });
+    if (updated) {
+      setLiveReports(getSharedReports());
+      setReportDrafts((prev) => ({ ...prev, [report.id]: '' }));
+      appendAudit(`Replied to ${report.reporterName}'s report "${report.subCategory}"`);
+    }
   };
 
   const handleSelectTab = (tab) => {
     setActiveTab(tab);
     setSidebarOpen(false);
   };
+
+  const q = monitorSearch.trim().toLowerCase();
+  const filteredUsers = liveUsers.filter(
+    (u) =>
+      !q ||
+      (u.name || '').toLowerCase().includes(q) ||
+      (u.email || '').toLowerCase().includes(q) ||
+      (u.type || '').toLowerCase().includes(q)
+  );
+  const filteredDonations = liveDonations.filter(
+    (d) =>
+      !q ||
+      (d.foodType || '').toLowerCase().includes(q) ||
+      (d.location || '').toLowerCase().includes(q) ||
+      (d.donorName || '').toLowerCase().includes(q) ||
+      (d.status || '').toLowerCase().includes(q)
+  );
+  const filteredRequests = liveRequests.filter(
+    (r) =>
+      !q ||
+      (r.foodType || '').toLowerCase().includes(q) ||
+      (r.organization || '').toLowerCase().includes(q) ||
+      (r.status || '').toLowerCase().includes(q) ||
+      (r.urgency || '').toLowerCase().includes(q)
+  );
 
   const initials = (user.name || 'AD')
     .split(' ')
@@ -226,6 +393,14 @@ const AdminDashboard = ({ user, onLogout, onUpdateUser }) => {
           </button>
           <button
             type="button"
+            className={`fc-nav-item ${activeTab === 'monitoring' ? 'active' : ''}`}
+            onClick={() => handleSelectTab('monitoring')}
+          >
+            <Activity size={18} />
+            <span>Live Monitoring</span>
+          </button>
+          <button
+            type="button"
             className={`fc-nav-item ${activeTab === 'users' ? 'active' : ''}`}
             onClick={() => handleSelectTab('users')}
           >
@@ -242,8 +417,10 @@ const AdminDashboard = ({ user, onLogout, onUpdateUser }) => {
           >
             <ShieldAlert size={18} />
             <span>Moderation</span>
-            {contentModeration.flaggedContent.length > 0 && (
-              <span className="fc-nav-badge">{contentModeration.flaggedContent.length}</span>
+            {contentModeration.flaggedContent.length + openReportsCount > 0 && (
+              <span className="fc-nav-badge">
+                {contentModeration.flaggedContent.length + openReportsCount}
+              </span>
             )}
           </button>
           <button
@@ -305,6 +482,22 @@ const AdminDashboard = ({ user, onLogout, onUpdateUser }) => {
               onMarkAsRead={handleMarkNotificationAsRead}
               onClearAll={handleClearAllNotifications}
             />
+            <button
+              type="button"
+              className="fc-btn-sm fc-btn-neutral"
+              onClick={() => refreshLiveData(true)}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '0.52rem 0.85rem' }}
+            >
+              <RefreshCw size={14} /> Refresh
+            </button>
+            <button
+              type="button"
+              className="fc-cta-btn"
+              onClick={handleExportSnapshot}
+            >
+              <Download size={15} />
+              <span className="fc-cta-label">Export Snapshot</span>
+            </button>
           </div>
         </header>
 
@@ -316,10 +509,10 @@ const AdminDashboard = ({ user, onLogout, onUpdateUser }) => {
                 <article className="fc-kpi-card">
                   <div className="fc-kpi-top">
                     <span className="fc-kpi-icon"><Users size={19} /></span>
-                    <span className="fc-kpi-trend">+234</span>
+                    <span className="fc-kpi-trend">+{liveUsers.length} live</span>
                   </div>
                   <div>
-                    <div className="fc-kpi-value">{platformStats.totalUsers.toLocaleString('en-IN')}</div>
+                    <div className="fc-kpi-value">{(platformStats.totalUsers + liveUsers.length).toLocaleString('en-IN')}</div>
                     <div className="fc-kpi-label">Total Users</div>
                   </div>
                 </article>
@@ -360,10 +553,10 @@ const AdminDashboard = ({ user, onLogout, onUpdateUser }) => {
                 <article className="fc-kpi-card">
                   <div className="fc-kpi-top">
                     <span className="fc-kpi-icon"><Package size={19} /></span>
-                    <span className="fc-kpi-trend">+567</span>
+                    <span className="fc-kpi-trend">{liveDonations.length} live</span>
                   </div>
                   <div>
-                    <div className="fc-kpi-value">{platformStats.totalDonations.toLocaleString('en-IN')}</div>
+                    <div className="fc-kpi-value">{(platformStats.totalDonations + liveDonations.length).toLocaleString('en-IN')}</div>
                     <div className="fc-kpi-label">Total Donations</div>
                   </div>
                 </article>
@@ -371,10 +564,10 @@ const AdminDashboard = ({ user, onLogout, onUpdateUser }) => {
                 <article className="fc-kpi-card">
                   <div className="fc-kpi-top">
                     <span className="fc-kpi-icon"><Scale size={19} /></span>
-                    <span className="fc-kpi-trend">+2.3t</span>
+                    <span className="fc-kpi-trend">+{totalLiveWeight.toFixed(1)}kg</span>
                   </div>
                   <div>
-                    <div className="fc-kpi-value">{platformStats.totalWeight.toLocaleString('en-IN')} kg</div>
+                    <div className="fc-kpi-value">{(platformStats.totalWeight + totalLiveWeight).toLocaleString('en-IN')} kg</div>
                     <div className="fc-kpi-label">Food Rescued</div>
                   </div>
                 </article>
@@ -400,40 +593,288 @@ const AdminDashboard = ({ user, onLogout, onUpdateUser }) => {
                 </article>
               </section>
 
-              <section className="fc-panel">
-                <div className="fc-panel-header">
-                  <h2 className="fc-panel-title"><BarChart3 size={16} /> Monthly Platform Growth</h2>
+              <section className="fc-two-col">
+                <div className="fc-panel">
+                  <div className="fc-panel-header">
+                    <h2 className="fc-panel-title"><BarChart3 size={16} /> Monthly Platform Growth</h2>
+                  </div>
+                  <div className="fc-goal-list">
+                    <div>
+                      <div className="fc-goal-header">
+                        <span>Users This Month</span>
+                        <span>+234 (75%)</span>
+                      </div>
+                      <div className="fc-progress-track">
+                        <div className="fc-progress-fill" style={{ width: '75%' }} />
+                      </div>
+                    </div>
+                    <div>
+                      <div className="fc-goal-header">
+                        <span>Donations This Month</span>
+                        <span>+567 (89%)</span>
+                      </div>
+                      <div className="fc-progress-track">
+                        <div className="fc-progress-fill" style={{ width: '89%' }} />
+                      </div>
+                    </div>
+                    <div>
+                      <div className="fc-goal-header">
+                        <span>Food Rescued This Month</span>
+                        <span>+2.3 tonnes (92%)</span>
+                      </div>
+                      <div className="fc-progress-track">
+                        <div className="fc-progress-fill" style={{ width: '92%' }} />
+                      </div>
+                    </div>
+                  </div>
                 </div>
-                <div className="fc-goal-list">
-                  <div>
-                    <div className="fc-goal-header">
-                      <span>Users This Month</span>
-                      <span>+234 (75%)</span>
-                    </div>
-                    <div className="fc-progress-track">
-                      <div className="fc-progress-fill" style={{ width: '75%' }} />
-                    </div>
+
+                <div className="fc-panel">
+                  <div className="fc-panel-header">
+                    <h2 className="fc-panel-title"><Database size={16} /> System Health</h2>
+                    <span className="fc-status fc-status-available">Operational</span>
                   </div>
-                  <div>
-                    <div className="fc-goal-header">
-                      <span>Donations This Month</span>
-                      <span>+567 (89%)</span>
+                  <div className="fc-recent-list">
+                    <div className="fc-recent-row">
+                      <span className="fc-recent-icon"><Database size={16} /></span>
+                      <div className="fc-recent-body">
+                        <div className="fc-recent-title">Storage Mode</div>
+                        <div className="fc-recent-meta">Local real-time sync (MongoDB optional)</div>
+                      </div>
+                      <span className="fc-recent-qty">{storageKB} KB</span>
                     </div>
-                    <div className="fc-progress-track">
-                      <div className="fc-progress-fill" style={{ width: '89%' }} />
-                    </div>
-                  </div>
-                  <div>
-                    <div className="fc-goal-header">
-                      <span>Food Rescued This Month</span>
-                      <span>+2.3 tonnes (92%)</span>
-                    </div>
-                    <div className="fc-progress-track">
-                      <div className="fc-progress-fill" style={{ width: '92%' }} />
+                    <div className="fc-recent-row">
+                      <span className="fc-recent-icon"><Activity size={16} /></span>
+                      <div className="fc-recent-body">
+                        <div className="fc-recent-title">Live Feed Sync</div>
+                        <div className="fc-recent-meta">Last synced at {lastRefreshed}</div>
+                      </div>
+                      <span className="fc-status fc-status-completed">Live</span>
                     </div>
                   </div>
                 </div>
               </section>
+            </>
+          )}
+
+          {/* ---------- LIVE MONITORING ---------- */}
+          {activeTab === 'monitoring' && (
+            <>
+              <section className="fc-kpi-grid">
+                <article className="fc-kpi-card">
+                  <div className="fc-kpi-top">
+                    <span className="fc-kpi-icon"><Users size={19} /></span>
+                  </div>
+                  <div>
+                    <div className="fc-kpi-value">{liveUsers.length}</div>
+                    <div className="fc-kpi-label">Registered Local Users</div>
+                  </div>
+                </article>
+                <article className="fc-kpi-card">
+                  <div className="fc-kpi-top">
+                    <span className="fc-kpi-icon"><Package size={19} /></span>
+                  </div>
+                  <div>
+                    <div className="fc-kpi-value">{liveDonations.length}</div>
+                    <div className="fc-kpi-label">Live Donations ({liveDonations.filter((d) => d.status === 'available').length} open)</div>
+                  </div>
+                </article>
+                <article className="fc-kpi-card">
+                  <div className="fc-kpi-top">
+                    <span className="fc-kpi-icon"><Activity size={19} /></span>
+                  </div>
+                  <div>
+                    <div className="fc-kpi-value">{liveRequests.length}</div>
+                    <div className="fc-kpi-label">Live Requests ({liveRequests.filter((r) => r.status !== 'Fulfilled' && r.status !== 'Cancelled').length} active)</div>
+                  </div>
+                </article>
+                <article className="fc-kpi-card">
+                  <div className="fc-kpi-top">
+                    <span className="fc-kpi-icon"><Database size={19} /></span>
+                  </div>
+                  <div>
+                    <div className="fc-kpi-value">{storageKB} KB</div>
+                    <div className="fc-kpi-label">Browser Storage Used</div>
+                  </div>
+                </article>
+              </section>
+
+              <div className="fc-toolbar">
+                <div className="fc-filter-pills" role="group" aria-label="Monitoring view">
+                  {[
+                    { id: 'donations', label: `Donations (${liveDonations.length})` },
+                    { id: 'requests', label: `Requests (${liveRequests.length})` },
+                    { id: 'users', label: `Registered Users (${liveUsers.length})` },
+                    { id: 'audit', label: `Audit Log (${auditLog.length})` }
+                  ].map((item) => (
+                    <button
+                      type="button"
+                      key={item.id}
+                      className={`fc-filter-pill ${monitorView === item.id ? 'active' : ''}`}
+                      onClick={() => setMonitorView(item.id)}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+                {monitorView !== 'audit' && (
+                  <div className="fc-search">
+                    <Search size={15} className="fc-search-icon" />
+                    <input
+                      type="text"
+                      placeholder={`Filter ${monitorView}…`}
+                      value={monitorSearch}
+                      onChange={(e) => setMonitorSearch(e.target.value)}
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="fc-panel">
+                {monitorView === 'donations' && (
+                  filteredDonations.length === 0 ? (
+                    <div className="fc-empty">
+                      <span className="fc-empty-icon"><Package size={24} /></span>
+                      <h3>No live donations match</h3>
+                      <p>Donations posted by donors appear here in real time.</p>
+                    </div>
+                  ) : (
+                    <div className="fc-table-wrap">
+                      <table className="fc-table">
+                        <thead>
+                          <tr>
+                            <th>Food Type</th>
+                            <th>Donor</th>
+                            <th>Quantity</th>
+                            <th>Location</th>
+                            <th>Status</th>
+                            <th>Claimed By</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredDonations.map((d) => (
+                            <tr key={d.id}>
+                              <td><strong>{d.foodType}</strong></td>
+                              <td>{d.donorName || d.donorEmail || '—'}</td>
+                              <td>{d.quantity} {d.unit || 'kg'}</td>
+                              <td>{d.location || '—'}</td>
+                              <td>
+                                <span className={`fc-status fc-status-${d.status}`}>{d.status}</span>
+                              </td>
+                              <td>{d.claimedBy || '—'}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )
+                )}
+
+                {monitorView === 'requests' && (
+                  filteredRequests.length === 0 ? (
+                    <div className="fc-empty">
+                      <span className="fc-empty-icon"><Activity size={24} /></span>
+                      <h3>No live requests match</h3>
+                      <p>Food requests submitted by recipient organizations appear here in real time.</p>
+                    </div>
+                  ) : (
+                    <div className="fc-table-wrap">
+                      <table className="fc-table">
+                        <thead>
+                          <tr>
+                            <th>Food Needed</th>
+                            <th>Organization</th>
+                            <th>Urgency</th>
+                            <th>Fulfilled</th>
+                            <th>Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredRequests.map((r) => {
+                            const reqQty = parseFloat(r.quantity) || 0;
+                            const fulQty = parseFloat(r.fulfilledQuantity) || 0;
+                            const pct = reqQty > 0 ? Math.min(100, Math.round((fulQty / reqQty) * 100)) : 0;
+                            return (
+                              <tr key={r.id}>
+                                <td><strong>{r.foodType}</strong></td>
+                                <td>{r.organization || '—'}</td>
+                                <td style={{ textTransform: 'capitalize' }}>{r.urgency}</td>
+                                <td>{fulQty} / {reqQty} {r.unit || 'kg'} ({pct}%)</td>
+                                <td>
+                                  <span
+                                    className={`fc-status ${
+                                      r.status === 'Fulfilled'
+                                        ? 'fc-status-completed'
+                                        : r.status === 'Cancelled'
+                                          ? 'fc-status-danger'
+                                          : r.status === 'Partially Fulfilled'
+                                            ? 'fc-status-claimed'
+                                            : 'fc-status-available'
+                                    }`}
+                                  >
+                                    {r.status}
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )
+                )}
+
+                {monitorView === 'users' && (
+                  filteredUsers.length === 0 ? (
+                    <div className="fc-empty">
+                      <span className="fc-empty-icon"><Users size={24} /></span>
+                      <h3>No registered local accounts</h3>
+                      <p>Accounts registered via the signup form appear here with their profile details.</p>
+                    </div>
+                  ) : (
+                    <div className="fc-table-wrap">
+                      <table className="fc-table">
+                        <thead>
+                          <tr>
+                            <th>Name</th>
+                            <th>Email</th>
+                            <th>Role</th>
+                            <th>Organization</th>
+                            <th>Phone</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredUsers.map((u) => (
+                            <tr key={u.id || u.email}>
+                              <td><strong>{u.name}</strong></td>
+                              <td>{u.email}</td>
+                              <td><span className="fc-status fc-status-available">{u.type}</span></td>
+                              <td>{u.organization || '—'}</td>
+                              <td>{u.phone || '—'}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )
+                )}
+
+                {monitorView === 'audit' && (
+                  <div className="fc-recent-list">
+                    {auditLog.map((entry) => (
+                      <div className="fc-recent-row" key={entry.id}>
+                        <span className="fc-recent-icon"><Clock size={16} /></span>
+                        <div className="fc-recent-body">
+                          <div className="fc-recent-title">{entry.action}</div>
+                          <div className="fc-recent-meta">
+                            <span>by {entry.actor} · {entry.time}</span>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </>
           )}
 
@@ -521,6 +962,140 @@ const AdminDashboard = ({ user, onLogout, onUpdateUser }) => {
 
           {/* ---------- CONTENT MODERATION ---------- */}
           {activeTab === 'content' && (
+            <>
+              {/* Real-Time User Issue Reports */}
+              <div className="fc-panel" style={{ marginBottom: '1.25rem' }}>
+                <div className="fc-panel-header">
+                  <h2 className="fc-panel-title">
+                    <Flag size={16} /> User Issue Reports
+                  </h2>
+                  <span className="fc-status fc-status-claimed">
+                    {openReportsCount} active
+                  </span>
+                </div>
+
+                {liveReports.length === 0 ? (
+                  <div className="fc-empty" style={{ padding: '2rem 1rem' }}>
+                    <span className="fc-empty-icon"><CheckCircle2 size={24} /></span>
+                    <h3>No issue reports yet</h3>
+                    <p>Reports submitted by food donors and recipients will appear here in real time.</p>
+                  </div>
+                ) : (
+                  <div className="fc-recent-list">
+                    {liveReports.map((report) => {
+                      const badgeClass =
+                        report.status === 'Resolved'
+                          ? 'fc-status-completed'
+                          : report.status === 'In Review'
+                            ? 'fc-status-claimed'
+                            : report.status === 'Dismissed'
+                              ? 'fc-status-danger'
+                              : 'fc-status-available';
+                      return (
+                        <div
+                          key={report.id}
+                          style={{
+                            background: 'var(--surface-canvas)',
+                            border: '1px solid var(--border-color)',
+                            borderRadius: 12,
+                            padding: '1rem',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '0.6rem'
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                            <div>
+                              <strong style={{ fontSize: 14.5, color: 'var(--text-dark)' }}>
+                                {report.subCategory}
+                              </strong>
+                              <span style={{ marginLeft: 8, fontSize: 12, color: 'var(--gray)' }}>
+                                ({report.category})
+                              </span>
+                            </div>
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                              <span className={`fc-status ${report.priority === 'high' ? 'fc-status-danger' : 'fc-status-claimed'}`}>
+                                {report.priority} priority
+                              </span>
+                              <span className={`fc-status ${badgeClass}`}>{report.status}</span>
+                              <select
+                                aria-label="Update report status"
+                                className="form-select"
+                                value={report.status}
+                                onChange={(e) => handleReportStatusChange(report.id, e.target.value)}
+                                style={{ padding: '4px 8px', fontSize: 12.5, width: 'auto' }}
+                              >
+                                <option value="Open">Open</option>
+                                <option value="In Review">In Review</option>
+                                <option value="Resolved">Resolved</option>
+                                <option value="Dismissed">Dismissed</option>
+                              </select>
+                            </div>
+                          </div>
+
+                          <div style={{ fontSize: 12.5, color: 'var(--gray)' }}>
+                            Reported by <strong style={{ color: 'var(--text-dark)' }}>{report.reporterName}</strong> ({report.reporterRole}) · {report.reporterEmail}
+                          </div>
+
+                          <p style={{ margin: 0, fontSize: 13.5, color: 'var(--dark-gray)', lineHeight: 1.5 }}>
+                            {report.message}
+                          </p>
+
+                          {report.replies?.length > 0 && (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                              {report.replies.map((reply) => (
+                                <div
+                                  key={reply.id}
+                                  style={{
+                                    background: 'var(--pale-green)',
+                                    border: '1px solid #d5e8d0',
+                                    borderRadius: 8,
+                                    padding: '0.55rem 0.75rem',
+                                    fontSize: 13
+                                  }}
+                                >
+                                  <strong style={{ color: 'var(--primary-green)', fontSize: 12 }}>
+                                    {reply.sender}:
+                                  </strong>{' '}
+                                  {reply.message}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          <div style={{ display: 'flex', gap: '0.5rem', marginTop: 4 }}>
+                            <input
+                              type="text"
+                              className="form-input"
+                              placeholder="Write a reply to notify the user live…"
+                              value={reportDrafts[report.id] || ''}
+                              onChange={(e) =>
+                                setReportDrafts((prev) => ({ ...prev, [report.id]: e.target.value }))
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleSendReportReply(report);
+                                }
+                              }}
+                              style={{ padding: '0.5rem 0.75rem', fontSize: 13 }}
+                            />
+                            <button
+                              type="button"
+                              className="fc-btn-sm fc-btn-approve"
+                              onClick={() => handleSendReportReply(report)}
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                            >
+                              <Send size={13} /> Send Reply
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
             <section className="fc-two-col">
               <div className="fc-panel">
                 <div className="fc-panel-header">
@@ -560,14 +1135,14 @@ const AdminDashboard = ({ user, onLogout, onUpdateUser }) => {
                           <button
                             type="button"
                             className="fc-btn-sm fc-btn-approve"
-                            onClick={() => handleContentAction(item.id)}
+                            onClick={() => handleContentAction(item.id, 'Reviewed')}
                           >
                             Mark Reviewed
                           </button>
                           <button
                             type="button"
                             className="fc-btn-sm fc-btn-reject"
-                            onClick={() => handleContentAction(item.id)}
+                            onClick={() => handleContentAction(item.id, 'Removed')}
                           >
                             Remove
                           </button>
@@ -603,6 +1178,7 @@ const AdminDashboard = ({ user, onLogout, onUpdateUser }) => {
                 </div>
               </div>
             </section>
+            </>
           )}
 
           {/* ---------- MESSAGES ---------- */}

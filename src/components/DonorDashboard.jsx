@@ -25,24 +25,38 @@ import {
   Handshake,
   ArrowRight,
   Inbox,
-  User
+  User,
+  ClipboardList,
+  CheckCircle2,
+  Flag
 } from 'lucide-react';
 import './Dashboard.css';
 import './AppShell.css';
 import NotificationBell from './NotificationBell.jsx';
 import MessageCenter from './MessageCenter.jsx';
 import ProfileSection from './ProfileSection.jsx';
+import ReportIssueSection from './ReportIssueSection.jsx';
 import {
   getDefaultDonations,
   getDefaultDonorNotifications,
   getDefaultDonorMessages
 } from '../utils/defaultData.js';
+import {
+  getSharedDonations,
+  upsertSharedDonation,
+  removeSharedDonation,
+  getSharedRequests,
+  contributeToSharedRequest,
+  subscribeToSync
+} from '../utils/sharedStore.js';
 
 const TAB_META = {
   dashboard: { title: 'Overview', subtitle: 'Your food rescue activity at a glance' },
   donations: { title: 'My Donations', subtitle: 'Manage, search, and track surplus listings' },
+  requests: { title: 'Food Requests', subtitle: 'Fulfill recipient needs in full or in part' },
   impact: { title: 'Impact Tracking', subtitle: 'Environmental savings and monthly goals' },
   messages: { title: 'Messages', subtitle: 'Updates from recipients and the platform team' },
+  report: { title: 'Report Issue', subtitle: 'Flag food safety, pickup, or platform issues directly to admins' },
   profile: { title: 'Profile', subtitle: 'View and update your account details' }
 };
 
@@ -57,6 +71,11 @@ const DonorDashboard = ({ user, onLogout, onUpdateUser }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [activeTab, setActiveTab] = useState('dashboard');
+  const [recipientRequests, setRecipientRequests] = useState([]);
+  const [contributeTarget, setContributeTarget] = useState(null);
+  const [contributeAmount, setContributeAmount] = useState('');
+  const [selectedDonationId, setSelectedDonationId] = useState('');
+  const [contributeError, setContributeError] = useState('');
   const [stats, setStats] = useState({
     totalDonations: 0,
     totalWeight: 0,
@@ -103,15 +122,44 @@ const DonorDashboard = ({ user, onLogout, onUpdateUser }) => {
         const parsed = JSON.parse(storedDonations);
         setDonations(parsed);
         calculateStats(parsed);
+        // Ensure existing donations are published to shared store for recipients
+        const shared = getSharedDonations();
+        if (parsed.length > 0 && shared.length === 0) {
+          parsed.forEach((d) => upsertSharedDonation({ ...d, donorEmail: d.donorEmail || user.email }));
+        }
       } catch (error) {
         console.error('Error loading donations:', error);
       }
     } else {
-      const defaultDonations = getDefaultDonations(userKey);
+      const defaultDonations = getDefaultDonations(userKey).map((d) => ({
+        ...d,
+        donorEmail: user.email
+      }));
       setDonations(defaultDonations);
       calculateStats(defaultDonations);
       localStorage.setItem(`donations_${userKey}`, JSON.stringify(defaultDonations));
+      defaultDonations.forEach((d) => upsertSharedDonation(d));
     }
+
+    setRecipientRequests(getSharedRequests());
+
+    // Real-time sync when recipients claim donations, submit requests, or admins reply to reports
+    const unsubscribe = subscribeToSync(() => {
+      setRecipientRequests(getSharedRequests());
+      try {
+        const refreshed = JSON.parse(localStorage.getItem(`donations_${userKey}`) || '[]');
+        setDonations(refreshed);
+        calculateStats(refreshed);
+      } catch {
+        // ignore parse errors
+      }
+      try {
+        const refreshedNotifs = JSON.parse(localStorage.getItem(`notifications_${userKey}`) || '[]');
+        setNotifications(refreshedNotifs);
+      } catch {
+        // ignore parse errors
+      }
+    });
 
     const storedNotifications = localStorage.getItem(`notifications_${userKey}`);
     if (storedNotifications) {
@@ -141,7 +189,9 @@ const DonorDashboard = ({ user, onLogout, onUpdateUser }) => {
       if (defaultMessages.length > 0) setSelectedMessageId(defaultMessages[0].id);
       localStorage.setItem(`messages_${userKey}`, JSON.stringify(defaultMessages));
     }
-  }, [userKey]);
+
+    return unsubscribe;
+  }, [userKey, user.email]);
 
   const unreadMessagesCount = useMemo(
     () => messages.filter((m) => !m.read).length,
@@ -204,12 +254,14 @@ const DonorDashboard = ({ user, onLogout, onUpdateUser }) => {
       ...formData,
       status: 'available',
       createdAt: new Date().toISOString(),
-      donorName: user.name
+      donorName: user.name,
+      donorEmail: user.email
     };
 
     const updatedDonations = [newDonation, ...donations];
     setDonations(updatedDonations);
     localStorage.setItem(`donations_${userKey}`, JSON.stringify(updatedDonations));
+    upsertSharedDonation(newDonation);
     calculateStats(updatedDonations);
 
     setFormData({
@@ -229,8 +281,83 @@ const DonorDashboard = ({ user, onLogout, onUpdateUser }) => {
     const updatedDonations = donations.filter((d) => d.id !== deleteTargetId);
     setDonations(updatedDonations);
     localStorage.setItem(`donations_${userKey}`, JSON.stringify(updatedDonations));
+    removeSharedDonation(deleteTargetId);
     calculateStats(updatedDonations);
     setDeleteTargetId(null);
+  };
+
+  const openRequestsCount = useMemo(
+    () => recipientRequests.filter((r) => ['Pending', 'Partially Fulfilled'].includes(r.status)).length,
+    [recipientRequests]
+  );
+
+  const openContributeModal = (request) => {
+    const required = parseFloat(request.quantity) || 0;
+    const fulfilled = parseFloat(request.fulfilledQuantity) || 0;
+    const remaining = Math.max(0, Number((required - fulfilled).toFixed(2)));
+    setContributeTarget(request);
+    setContributeAmount(String(remaining));
+    setSelectedDonationId('');
+    setContributeError('');
+  };
+
+  const handleConfirmContribution = (e) => {
+    e.preventDefault();
+    if (!contributeTarget) return;
+    const required = parseFloat(contributeTarget.quantity) || 0;
+    const fulfilled = parseFloat(contributeTarget.fulfilledQuantity) || 0;
+    const remaining = Math.max(0, Number((required - fulfilled).toFixed(2)));
+    const amount = parseFloat(contributeAmount);
+
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setContributeError('Enter a valid quantity greater than 0.');
+      return;
+    }
+    if (amount > remaining) {
+      setContributeError(`Amount cannot exceed remaining need (${remaining} ${contributeTarget.unit || 'kg'}).`);
+      return;
+    }
+
+    const updatedReq = contributeToSharedRequest(
+      contributeTarget.id,
+      amount,
+      user,
+      selectedDonationId ? Number(selectedDonationId) : null
+    );
+    if (!updatedReq) return;
+
+    // If donor selected an existing available donation, deduct or mark claimed
+    if (selectedDonationId) {
+      const targetDonationId = Number(selectedDonationId);
+      const updatedDonations = donations.map((d) => {
+        if (d.id !== targetDonationId) return d;
+        const availableQty = parseFloat(d.quantity) || 0;
+        const left = Number((availableQty - amount).toFixed(2));
+        const nextDonation =
+          left <= 0
+            ? { ...d, status: 'claimed', claimedBy: contributeTarget.organization || 'Recipient Org' }
+            : { ...d, quantity: String(left) };
+        upsertSharedDonation(nextDonation);
+        return nextDonation;
+      });
+      setDonations(updatedDonations);
+      localStorage.setItem(`donations_${userKey}`, JSON.stringify(updatedDonations));
+      calculateStats(updatedDonations);
+    }
+
+    setRecipientRequests(getSharedRequests());
+    const newNotif = {
+      id: Date.now(),
+      type: 'success',
+      title: 'Contribution Sent',
+      message: `You contributed ${amount} ${contributeTarget.unit || 'kg'} to ${contributeTarget.organization}'s request for ${contributeTarget.foodType}.`,
+      timestamp: new Date().toISOString(),
+      read: false
+    };
+    const nextNotifs = [newNotif, ...notifications];
+    setNotifications(nextNotifs);
+    localStorage.setItem(`notifications_${userKey}`, JSON.stringify(nextNotifs));
+    setContributeTarget(null);
   };
 
   const handleMarkNotificationAsRead = (id) => {
@@ -338,6 +465,17 @@ const DonorDashboard = ({ user, onLogout, onUpdateUser }) => {
           </button>
           <button
             type="button"
+            className={`fc-nav-item ${activeTab === 'requests' ? 'active' : ''}`}
+            onClick={() => handleSelectTab('requests')}
+          >
+            <ClipboardList size={18} />
+            <span>Food Requests</span>
+            {openRequestsCount > 0 && (
+              <span className="fc-nav-badge">{openRequestsCount}</span>
+            )}
+          </button>
+          <button
+            type="button"
             className={`fc-nav-item ${activeTab === 'impact' ? 'active' : ''}`}
             onClick={() => handleSelectTab('impact')}
           >
@@ -354,6 +492,14 @@ const DonorDashboard = ({ user, onLogout, onUpdateUser }) => {
             {unreadMessagesCount > 0 && (
               <span className="fc-nav-badge">{unreadMessagesCount}</span>
             )}
+          </button>
+          <button
+            type="button"
+            className={`fc-nav-item ${activeTab === 'report' ? 'active' : ''}`}
+            onClick={() => handleSelectTab('report')}
+          >
+            <Flag size={18} />
+            <span>Report Issue</span>
           </button>
           <button
             type="button"
@@ -669,6 +815,106 @@ const DonorDashboard = ({ user, onLogout, onUpdateUser }) => {
             </section>
           )}
 
+          {/* ---------- RECIPIENT FOOD REQUESTS TAB (REAL-TIME) ---------- */}
+          {activeTab === 'requests' && (
+            <section>
+              {recipientRequests.length === 0 ? (
+                <div className="fc-empty">
+                  <span className="fc-empty-icon"><ClipboardList size={24} /></span>
+                  <h3>No recipient food requests yet</h3>
+                  <p>When recipient organizations submit food requests, they will appear here in real time so you can contribute.</p>
+                </div>
+              ) : (
+                <div className="fc-cards-grid">
+                  {recipientRequests.map((req) => {
+                    const required = parseFloat(req.quantity) || 0;
+                    const fulfilled = parseFloat(req.fulfilledQuantity) || 0;
+                    const remaining = Math.max(0, Number((required - fulfilled).toFixed(2)));
+                    const pct = required > 0 ? Math.min(100, (fulfilled / required) * 100) : 0;
+                    const isOpen = ['Pending', 'Partially Fulfilled'].includes(req.status) && remaining > 0;
+                    const statusKey =
+                      req.status === 'Fulfilled'
+                        ? 'completed'
+                        : req.status === 'Cancelled'
+                          ? 'danger'
+                          : req.status === 'Partially Fulfilled'
+                            ? 'claimed'
+                            : 'available';
+
+                    return (
+                      <article key={req.id} className="fc-donation-card">
+                        <div className="fc-donation-head">
+                          <h3 className="fc-donation-title">{req.foodType}</h3>
+                          <span className={`fc-status fc-status-${statusKey}`}>
+                            {req.status}
+                          </span>
+                        </div>
+
+                        <div className="fc-donation-details">
+                          <div className="fc-detail-row">
+                            <Users size={15} />
+                            <span><strong>{req.organization}</strong></span>
+                          </div>
+                          <div className="fc-detail-row">
+                            <Scale size={15} />
+                            <span>
+                              Need: <strong>{required} {req.unit || 'kg'}</strong> · Remaining: <strong>{remaining} {req.unit || 'kg'}</strong>
+                            </span>
+                          </div>
+                          <div className="fc-detail-row">
+                            <MapPin size={15} />
+                            <span>{req.address || 'Location not specified'}</span>
+                          </div>
+                          <div className="fc-detail-row">
+                            <Clock size={15} />
+                            <span>Urgency: <strong style={{ textTransform: 'capitalize' }}>{req.urgency}</strong></span>
+                          </div>
+                          {req.description && (
+                            <div className="fc-detail-row">
+                              <FileText size={15} />
+                              <span>{req.description}</span>
+                            </div>
+                          )}
+                        </div>
+
+                        <div>
+                          <div className="fc-goal-header" style={{ fontSize: 12 }}>
+                            <span>Fulfillment</span>
+                            <span>{fulfilled} / {required} {req.unit || 'kg'}</span>
+                          </div>
+                          <div className="fc-progress-track">
+                            <div className="fc-progress-fill" style={{ width: `${pct}%` }} />
+                          </div>
+                        </div>
+
+                        <div className="fc-donation-foot">
+                          <span className="fc-donation-date">
+                            {req.contributions?.length
+                              ? `${req.contributions.length} contribution(s)`
+                              : `Requested ${req.dateRequested || ''}`}
+                          </span>
+                          {isOpen ? (
+                            <button
+                              type="button"
+                              className="fc-btn-sm fc-btn-approve"
+                              onClick={() => openContributeModal(req)}
+                            >
+                              Contribute
+                            </button>
+                          ) : req.status === 'Fulfilled' ? (
+                            <span className="fc-status fc-status-completed" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                              <CheckCircle2 size={13} /> Fulfilled
+                            </span>
+                          ) : null}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
           {/* ---------- IMPACT TAB ---------- */}
           {activeTab === 'impact' && (
             <section>
@@ -826,6 +1072,18 @@ const DonorDashboard = ({ user, onLogout, onUpdateUser }) => {
             </section>
           )}
 
+          {/* ---------- REPORT ISSUE TAB ---------- */}
+          {activeTab === 'report' && (
+            <ReportIssueSection
+              user={user}
+              onNotify={(notif) => {
+                const next = [notif, ...notifications];
+                setNotifications(next);
+                localStorage.setItem(`notifications_${userKey}`, JSON.stringify(next));
+              }}
+            />
+          )}
+
           {/* ---------- PROFILE TAB ---------- */}
           {activeTab === 'profile' && (
             <ProfileSection user={user} onUpdateUser={onUpdateUser} />
@@ -950,6 +1208,120 @@ const DonorDashboard = ({ user, onLogout, onUpdateUser }) => {
                 </button>
                 <button type="submit" className="btn btn-primary">
                   Publish Donation
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Contribute to Recipient Request Modal */}
+      {contributeTarget && (
+        <div className="modal-overlay" onClick={() => setContributeTarget(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+            <div className="modal-header">
+              <h3 className="modal-title">Contribute to Request</h3>
+              <button
+                type="button"
+                className="modal-close"
+                onClick={() => setContributeTarget(null)}
+                aria-label="Close modal"
+              >
+                ×
+              </button>
+            </div>
+            <p style={{ marginBottom: '1rem', fontSize: 14, color: 'var(--dark-gray)' }}>
+              <strong>{contributeTarget.foodType}</strong> requested by <strong>{contributeTarget.organization}</strong>.
+              Remaining needed:{' '}
+              <strong>
+                {Math.max(
+                  0,
+                  Number(((parseFloat(contributeTarget.quantity) || 0) - (parseFloat(contributeTarget.fulfilledQuantity) || 0)).toFixed(2))
+                )}{' '}
+                {contributeTarget.unit || 'kg'}
+              </strong>
+            </p>
+            <form onSubmit={handleConfirmContribution}>
+              {donations.filter((d) => d.status === 'available').length > 0 && (
+                <div className="form-group">
+                  <label htmlFor="source-donation" className="form-label">
+                    Contribute from an existing donation (optional)
+                  </label>
+                  <select
+                    id="source-donation"
+                    className="form-select"
+                    value={selectedDonationId}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setSelectedDonationId(id);
+                      const picked = donations.find((d) => String(d.id) === id);
+                      if (picked) {
+                        const rem = Math.max(
+                          0,
+                          (parseFloat(contributeTarget.quantity) || 0) - (parseFloat(contributeTarget.fulfilledQuantity) || 0)
+                        );
+                        setContributeAmount(String(Math.min(parseFloat(picked.quantity) || 0, rem)));
+                      }
+                    }}
+                  >
+                    <option value="">New / Fresh contribution</option>
+                    {donations
+                      .filter((d) => d.status === 'available')
+                      .map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.foodType} ({d.quantity} {d.unit})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="form-group">
+                <label htmlFor="contrib-amount" className="form-label">
+                  Quantity to contribute ({contributeTarget.unit || 'kg'}) *
+                </label>
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <input
+                    id="contrib-amount"
+                    type="number"
+                    min="0.1"
+                    step="0.1"
+                    className="form-input"
+                    value={contributeAmount}
+                    onChange={(e) => {
+                      setContributeAmount(e.target.value);
+                      setContributeError('');
+                    }}
+                    required
+                  />
+                  <button
+                    type="button"
+                    className="fc-btn-sm fc-btn-neutral"
+                    onClick={() => {
+                      const rem = Math.max(
+                        0,
+                        Number(((parseFloat(contributeTarget.quantity) || 0) - (parseFloat(contributeTarget.fulfilledQuantity) || 0)).toFixed(2))
+                      );
+                      setContributeAmount(String(rem));
+                      setContributeError('');
+                    }}
+                  >
+                    Fill Full
+                  </button>
+                </div>
+                {contributeError && <span className="form-error">{contributeError}</span>}
+              </div>
+
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  onClick={() => setContributeTarget(null)}
+                  className="btn btn-outline"
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary">
+                  Confirm Contribution
                 </button>
               </div>
             </form>

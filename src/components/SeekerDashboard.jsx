@@ -10,7 +10,17 @@ import {
   Menu,
   X,
   Plus,
-  User
+  User,
+  Package,
+  Calendar,
+  MapPin,
+  Scale,
+  CheckCircle2,
+  Clock,
+  Phone,
+  Mail,
+  Building2,
+  Flag
 } from 'lucide-react';
 import './Dashboard.css';
 import './RecipientDashboard.css';
@@ -18,7 +28,77 @@ import './AppShell.css';
 import NotificationBell from './NotificationBell.jsx';
 import MessageCenter from './MessageCenter.jsx';
 import ProfileSection from './ProfileSection.jsx';
+import ReportIssueSection from './ReportIssueSection.jsx';
 import { getDefaultReceivedFood, getDefaultSeekerNotifications, getDefaultSeekerMessages } from '../utils/defaultData.js';
+import { findUserByEmail } from '../utils/database.js';
+import {
+  getSharedDonations,
+  claimSharedDonation,
+  upsertSharedRequest,
+  subscribeToSync,
+  getEventRegistrations,
+  saveEventRegistrations
+} from '../utils/sharedStore.js';
+
+const COMMUNITY_EVENTS = [
+  {
+    id: 'evt-food-drive',
+    title: 'Monthly Food Drive',
+    status: 'Upcoming',
+    statusClass: 'active',
+    date: 'Next Saturday, 9:00 AM – 2:00 PM',
+    location: 'Community Center, Main Hall',
+    volunteersNeeded: 25,
+    actionLabel: 'Register',
+    organizer: 'FoodConnect Community Team',
+    summary:
+      'Collect, sort, and distribute fresh produce and dry rations to local families and partner shelters.',
+    highlights: [
+      'Sorting & quality-check stations',
+      'Direct distribution kits for 100+ families',
+      'Refreshments and volunteer certificates provided'
+    ]
+  },
+  {
+    id: 'evt-appreciation-day',
+    title: 'Partner Appreciation Day',
+    status: 'Planning',
+    statusClass: 'pending',
+    date: 'Next Month (Date TBA)',
+    location: 'Civic Auditorium',
+    volunteersNeeded: 150,
+    spotsLabel: 'Expected Attendance',
+    actionLabel: 'Help Plan',
+    organizer: 'FoodConnect Partnerships',
+    summary:
+      'Celebrate top food donors, NGOs, and volunteers making measurable progress against food waste.',
+    highlights: [
+      'Annual impact awards & storytelling',
+      'Networking mixer with donors and NGOs',
+      'Planning committee signup open for partner orgs'
+    ]
+  },
+  {
+    id: 'evt-volunteer-training',
+    title: 'Volunteer Training',
+    status: 'Ongoing',
+    statusClass: 'active',
+    date: 'This Friday, 4:00 PM – 6:00 PM',
+    location: 'Training Hub / Hybrid Link',
+    volunteersNeeded: 12,
+    spotsLabel: 'Spots Available',
+    duration: '2 hours',
+    actionLabel: 'Sign Up',
+    organizer: 'Safety & Logistics Team',
+    summary:
+      'Hands-on orientation covering safe food handling, cold-chain transport, and rapid pickup coordination.',
+    highlights: [
+      'FSSAI-aligned food safety guidelines',
+      'Pickup app & verification walkthrough',
+      'Live Q&A with experienced coordinators'
+    ]
+  }
+];
 
 const SeekerDashboard = ({ user, onLogout, onUpdateUser }) => {
   // State management for recipient organization dashboard
@@ -34,6 +114,10 @@ const SeekerDashboard = ({ user, onLogout, onUpdateUser }) => {
   const [showDetailsModal, setShowDetailsModal] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [cancelTargetId, setCancelTargetId] = useState(null);
+  const [availableDonations, setAvailableDonations] = useState([]);
+  const [registeredEventIds, setRegisteredEventIds] = useState([]);
+  const [selectedEvent, setSelectedEvent] = useState(null);
+  const [contactDonorsModal, setContactDonorsModal] = useState(null);
   const [pendingRequest, setPendingRequest] = useState(null);
   const [deliveryFee, setDeliveryFee] = useState(0);
   const [paymentMethod, setPaymentMethod] = useState('upi');
@@ -82,6 +166,27 @@ const SeekerDashboard = ({ user, onLogout, onUpdateUser }) => {
     setReceivedFood(savedFood);
     setNotifications(savedNotifications);
     setMessages(savedMessages);
+    setAvailableDonations(getSharedDonations());
+    setRegisteredEventIds(getEventRegistrations(userKey));
+
+    // Real-time sync when donors add donations, contribute to requests, or admins reply to reports
+    const unsubscribe = subscribeToSync(() => {
+      setAvailableDonations(getSharedDonations());
+      try {
+        const refreshedRequests = JSON.parse(localStorage.getItem(`seekerRequests_${userKey}`) || '[]');
+        setRequests(refreshedRequests);
+      } catch {
+        // ignore parse errors
+      }
+      try {
+        const refreshedNotifs = JSON.parse(localStorage.getItem(`notifications_${userKey}`) || '[]');
+        setNotifications(refreshedNotifs);
+      } catch {
+        // ignore parse errors
+      }
+    });
+
+    return unsubscribe;
   }, [user.email, user.id, user.isNewUser]);
 
   // Handle form input changes
@@ -134,9 +239,20 @@ const SeekerDashboard = ({ user, onLogout, onUpdateUser }) => {
     } else {
       // No delivery fee for self-pickup
       const userKey = user.email || user.id;
-      const updatedRequests = [...requests, { ...newRequest, deliveryFee: 0, deliveryFeePaid: true }];
+      const savedEntry = {
+        ...newRequest,
+        ownerEmail: user.email || '',
+        ownerName: user.name || requestForm.organization,
+        fulfilledQuantity: 0,
+        contributions: [],
+        unit: 'kg',
+        deliveryFee: 0,
+        deliveryFeePaid: true
+      };
+      const updatedRequests = [...requests, savedEntry];
       setRequests(updatedRequests);
       localStorage.setItem(`seekerRequests_${userKey}`, JSON.stringify(updatedRequests));
+      upsertSharedRequest(savedEntry);
       
       // Reset form and close modal
       resetForm();
@@ -181,6 +297,11 @@ const SeekerDashboard = ({ user, onLogout, onUpdateUser }) => {
     const userKey = user.email || user.id;
     const finalRequest = {
       ...pendingRequest,
+      ownerEmail: user.email || '',
+      ownerName: user.name || pendingRequest.organization,
+      fulfilledQuantity: 0,
+      contributions: [],
+      unit: 'kg',
       deliveryFee: deliveryFee,
       deliveryFeePaid: true,
       paymentMethod: paymentMethod,
@@ -190,6 +311,7 @@ const SeekerDashboard = ({ user, onLogout, onUpdateUser }) => {
     const updatedRequests = [...requests, finalRequest];
     setRequests(updatedRequests);
     localStorage.setItem(`seekerRequests_${userKey}`, JSON.stringify(updatedRequests));
+    upsertSharedRequest(finalRequest);
     
     // Reset states
     resetForm();
@@ -211,12 +333,24 @@ const SeekerDashboard = ({ user, onLogout, onUpdateUser }) => {
   const getStatusBadge = (status) => {
     const statusClass = {
       'Pending': 'status-pending',
+      'Partially Fulfilled': 'status-matched',
+      'Fulfilled': 'status-delivered',
       'Matched': 'status-matched',
       'In Transit': 'status-transit',
       'Delivered': 'status-delivered',
       'Cancelled': 'status-cancelled'
     };
     return statusClass[status] || 'status-pending';
+  };
+
+  // Calculate fulfillment progress for a request
+  const getFulfillment = (request) => {
+    const required = parseFloat(request?.quantity) || 0;
+    const fulfilled = parseFloat(request?.fulfilledQuantity) || 0;
+    const remaining = Math.max(0, Number((required - fulfilled).toFixed(2)));
+    const percent = required > 0 ? Math.min(100, Math.round((fulfilled / required) * 100)) : 0;
+    const unit = request?.unit || 'kg';
+    return { required, fulfilled, remaining, percent, unit };
   };
 
   // Get urgency badge class
@@ -236,27 +370,52 @@ const SeekerDashboard = ({ user, onLogout, onUpdateUser }) => {
     setShowDetailsModal(true);
   };
 
-  // Contact donor
+  const DEMO_DONOR_FALLBACK = {
+    name: 'Green Valley Restaurant',
+    email: 'donor@example.com',
+    phone: '9876543210',
+    organization: 'Green Valley Restaurant',
+    address: 'MG Road, Bengaluru, Karnataka'
+  };
+
+  const resolveDonorProfile = (email, fallback = {}) => {
+    const normalized = (email || '').trim().toLowerCase();
+    const stored = normalized ? findUserByEmail(normalized) : null;
+    const current = (() => {
+      try {
+        const raw = localStorage.getItem('currentUser');
+        const parsed = raw ? JSON.parse(raw) : null;
+        return parsed && parsed.email?.toLowerCase() === normalized ? parsed : null;
+      } catch {
+        return null;
+      }
+    })();
+    const isDemoDonor = normalized === 'donor@example.com';
+    const base = isDemoDonor ? DEMO_DONOR_FALLBACK : {};
+    return {
+      name: current?.name || stored?.name || fallback.donorName || base.name || 'Food Donor',
+      email: current?.email || stored?.email || fallback.donorEmail || base.email || 'Not provided',
+      phone: current?.phone || stored?.phone || fallback.donorPhone || base.phone || 'Not provided',
+      organization:
+        current?.organization || stored?.organization || fallback.donorOrganization || base.organization || 'Not provided',
+      address: current?.address || stored?.address || fallback.donorAddress || base.address || 'Not provided',
+      quantity: fallback.quantity,
+      unit: fallback.unit || 'kg',
+      contributedAt: fallback.contributedAt
+    };
+  };
+
+  // Contact donor — displays donor profile details
   const handleContactDonor = (request) => {
-    const message = {
-      id: Date.now(),
-      from: 'System',
-      subject: `Re: ${request.foodType} Request`,
-      message: `Connecting you with matched donors for your ${request.foodType} request (ID: ${request.id}). A donor will contact you shortly at ${request.email}.`,
-      timestamp: new Date().toLocaleString(),
-      read: false
-    };
-    setMessages(prev => [message, ...prev]);
-    setShowMessageCenter(true);
-    
-    // Add notification
-    const notification = {
-      id: Date.now(),
-      message: `Donor contact request sent for ${request.foodType}`,
-      timestamp: new Date().toLocaleString(),
-      type: 'info'
-    };
-    setNotifications(prev => [notification, ...prev]);
+    const contributions = request.contributions || [];
+    const donors =
+      contributions.length > 0
+        ? contributions.map((c) => resolveDonorProfile(c.donorEmail, c))
+        : [];
+    setContactDonorsModal({
+      request,
+      donors
+    });
   };
 
   // Handle marking message as read
@@ -290,6 +449,8 @@ const SeekerDashboard = ({ user, onLogout, onUpdateUser }) => {
     );
     setRequests(updatedRequests);
     localStorage.setItem(`seekerRequests_${userKey}`, JSON.stringify(updatedRequests));
+    const cancelledReq = updatedRequests.find(req => req.id === cancelTargetId);
+    if (cancelledReq) upsertSharedRequest(cancelledReq);
     
     // Add notification
     const notification = {
@@ -315,12 +476,52 @@ const SeekerDashboard = ({ user, onLogout, onUpdateUser }) => {
     wasteReduced: receivedFood.reduce((sum, food) => sum + (food.quantity * 0.8), 0) // Assuming 80% would have been wasted
   };
 
+  const handleClaimDonation = (donation) => {
+    const claimed = claimSharedDonation(donation.id, user);
+    if (!claimed) return;
+    setAvailableDonations(getSharedDonations());
+    const newReceived = {
+      id: donation.id,
+      foodType: donation.foodType,
+      quantity: donation.quantity,
+      unit: donation.unit || 'kg',
+      urgency: 'medium',
+      location: donation.location,
+      purpose: `Claimed from ${donation.donorName || 'Food Donor'}`,
+      status: 'approved',
+      createdAt: new Date().toISOString(),
+      seekerName: user?.name || 'Recipient Organization'
+    };
+    const userKey = user.email || user.id;
+    const updatedFood = [newReceived, ...receivedFood];
+    setReceivedFood(updatedFood);
+    localStorage.setItem(`receivedFood_${userKey}`, JSON.stringify(updatedFood));
+    addSuccessNotification(`You claimed "${donation.foodType}" (${donation.quantity} ${donation.unit || 'kg'}) from ${donation.donorName || 'donor'}.`);
+  };
+
+  const handleToggleEventRegistration = (evt) => {
+    const userKey = user.email || user.id;
+    const isRegistered = registeredEventIds.includes(evt.id);
+    const updated = isRegistered
+      ? registeredEventIds.filter((id) => id !== evt.id)
+      : [...registeredEventIds, evt.id];
+    setRegisteredEventIds(updated);
+    saveEventRegistrations(userKey, updated);
+    addSuccessNotification(
+      isRegistered
+        ? `Cancelled registration for "${evt.title}".`
+        : `Registered for "${evt.title}"!`
+    );
+  };
+
   const seekerTabMeta = {
     overview: { title: 'Overview', subtitle: 'Your requests, pickups, and community impact' },
+    donations: { title: 'Available Donations', subtitle: 'Claim surplus food donated in real time' },
     requests: { title: 'Food Requests', subtitle: 'Submit and track urgent food requirements' },
     logistics: { title: 'Logistics', subtitle: 'Coordinate deliveries and pickup schedules' },
     impact: { title: 'Impact & Reports', subtitle: 'Meals received and people served' },
     community: { title: 'Community Network', subtitle: 'Donor partners, volunteers, and events' },
+    report: { title: 'Report Issue', subtitle: 'Flag food safety, pickup, or platform issues directly to admins' },
     profile: { title: 'Profile', subtitle: 'View and update your organization details' }
   };
   const seekerMeta = seekerTabMeta[activeTab] || seekerTabMeta.overview;
@@ -379,6 +580,19 @@ const SeekerDashboard = ({ user, onLogout, onUpdateUser }) => {
           </button>
           <button
             type="button"
+            className={`fc-nav-item ${activeTab === 'donations' ? 'active' : ''}`}
+            onClick={() => handleSelectSeekerTab('donations')}
+          >
+            <Package size={18} />
+            <span>Available Donations</span>
+            {availableDonations.filter((d) => d.status === 'available').length > 0 && (
+              <span className="fc-nav-badge">
+                {availableDonations.filter((d) => d.status === 'available').length}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
             className={`fc-nav-item ${activeTab === 'requests' ? 'active' : ''}`}
             onClick={() => handleSelectSeekerTab('requests')}
           >
@@ -408,6 +622,14 @@ const SeekerDashboard = ({ user, onLogout, onUpdateUser }) => {
           >
             <Handshake size={18} />
             <span>Community Network</span>
+          </button>
+          <button
+            type="button"
+            className={`fc-nav-item ${activeTab === 'report' ? 'active' : ''}`}
+            onClick={() => handleSelectSeekerTab('report')}
+          >
+            <Flag size={18} />
+            <span>Report Issue</span>
           </button>
           <button
             type="button"
@@ -454,8 +676,17 @@ const SeekerDashboard = ({ user, onLogout, onUpdateUser }) => {
           <div className="fc-topbar-actions">
             <NotificationBell
               notifications={notifications}
-              onMarkAsRead={(id) => {}}
-              onClearAll={() => {}}
+              onMarkAsRead={(id) => {
+                const userKey = user.email || user.id;
+                const updated = notifications.map((n) => (n.id === id ? { ...n, read: true } : n));
+                setNotifications(updated);
+                localStorage.setItem(`notifications_${userKey}`, JSON.stringify(updated));
+              }}
+              onClearAll={() => {
+                const userKey = user.email || user.id;
+                setNotifications([]);
+                localStorage.setItem(`notifications_${userKey}`, JSON.stringify([]));
+              }}
             />
             <MessageCenter
               messages={messages}
@@ -474,6 +705,82 @@ const SeekerDashboard = ({ user, onLogout, onUpdateUser }) => {
         </header>
 
         <main className="fc-content" key={activeTab}>
+
+        {/* Available Donations Tab (Real-time from Donors) */}
+        {activeTab === 'donations' && (
+          <section>
+            {availableDonations.length === 0 ? (
+              <div className="fc-empty">
+                <span className="fc-empty-icon"><Package size={24} /></span>
+                <h3>No donations posted yet</h3>
+                <p>When food donors post surplus food, it will appear here in real time so you can claim it.</p>
+              </div>
+            ) : (
+              <div className="fc-cards-grid">
+                {availableDonations.map((donation) => {
+                  const isAvailable = donation.status === 'available';
+                  const claimedByMe =
+                    donation.status === 'claimed' &&
+                    donation.claimedByEmail &&
+                    donation.claimedByEmail === user?.email;
+                  return (
+                    <article key={donation.id} className="fc-donation-card">
+                      <div className="fc-donation-head">
+                        <h3 className="fc-donation-title">{donation.foodType}</h3>
+                        <span className={`fc-status fc-status-${donation.status}`}>
+                          {claimedByMe ? 'Claimed by you' : donation.status}
+                        </span>
+                      </div>
+                      <div className="fc-donation-details">
+                        <div className="fc-detail-row">
+                          <Scale size={15} />
+                          <span><strong>{donation.quantity} {donation.unit || 'kg'}</strong></span>
+                        </div>
+                        <div className="fc-detail-row">
+                          <Calendar size={15} />
+                          <span>Expires: {donation.expiryDate || '—'}</span>
+                        </div>
+                        <div className="fc-detail-row">
+                          <MapPin size={15} />
+                          <span>{donation.location}</span>
+                        </div>
+                        <div className="fc-detail-row">
+                          <User size={15} />
+                          <span>Donor: {donation.donorName || 'Food Donor'}</span>
+                        </div>
+                        {donation.description && (
+                          <div className="fc-detail-row">
+                            <span>{donation.description}</span>
+                          </div>
+                        )}
+                      </div>
+                      <div className="fc-donation-foot">
+                        <span className="fc-donation-date">
+                          {isAvailable
+                            ? 'Ready for pickup'
+                            : `Claimed by ${donation.claimedBy || 'organization'}`}
+                        </span>
+                        {isAvailable ? (
+                          <button
+                            type="button"
+                            className="fc-btn-sm fc-btn-approve"
+                            onClick={() => handleClaimDonation(donation)}
+                          >
+                            Claim Donation
+                          </button>
+                        ) : (
+                          <span className="fc-status fc-status-completed" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                            <CheckCircle2 size={13} /> Claimed
+                          </span>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Overview Tab */}
         {activeTab === 'overview' && (
@@ -563,7 +870,9 @@ const SeekerDashboard = ({ user, onLogout, onUpdateUser }) => {
               </div>
               
               <div className="requests-grid">
-                {requests.slice(0, 3).map(request => (
+                {requests.slice(0, 3).map(request => {
+                  const { required, fulfilled, remaining, percent, unit } = getFulfillment(request);
+                  return (
                   <div key={request.id} className="request-card">
                     <div className="request-header">
                       <h3>{request.foodType}</h3>
@@ -572,7 +881,21 @@ const SeekerDashboard = ({ user, onLogout, onUpdateUser }) => {
                       </span>
                     </div>
                     <div className="request-details">
-                      <p><strong>Quantity:</strong> {request.quantity}</p>
+                      <p><strong>Quantity:</strong> {request.quantity} {unit}</p>
+                      <div style={{ margin: '0.6rem 0' }}>
+                        <div className="fc-goal-header" style={{ fontSize: 12 }}>
+                          <span>Fulfilled: <strong>{fulfilled} / {required} {unit}</strong></span>
+                          <span><strong>{percent}%</strong></span>
+                        </div>
+                        <div className="fc-progress-track">
+                          <div className="fc-progress-fill" style={{ width: `${percent}%` }} />
+                        </div>
+                        {remaining > 0 && request.status !== 'Cancelled' && (
+                          <div style={{ fontSize: 11.5, color: 'var(--gray)', marginTop: 4 }}>
+                            {remaining} {unit} remaining
+                          </div>
+                        )}
+                      </div>
                       <p>
                         <strong>Urgency:</strong> 
                         <span className={`urgency-badge ${getUrgencyBadge(request.urgency)}`}>
@@ -587,7 +910,8 @@ const SeekerDashboard = ({ user, onLogout, onUpdateUser }) => {
                       <button className="btn-action-secondary" onClick={() => handleViewDetails(request)}>Track Status</button>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
                 
                 {requests.length === 0 && (
                   <div className="empty-state">
@@ -641,7 +965,9 @@ const SeekerDashboard = ({ user, onLogout, onUpdateUser }) => {
               </div>
 
               <div className="requests-grid">
-                {requests.map(request => (
+                {requests.map(request => {
+                  const { required, fulfilled, remaining, percent, unit } = getFulfillment(request);
+                  return (
                   <div key={request.id} className="request-card">
                     <div className="request-header">
                       <h3>{request.foodType}</h3>
@@ -650,7 +976,21 @@ const SeekerDashboard = ({ user, onLogout, onUpdateUser }) => {
                       </span>
                     </div>
                     <div className="request-details">
-                      <p><strong>Quantity:</strong> {request.quantity}</p>
+                      <p><strong>Quantity:</strong> {request.quantity} {unit}</p>
+                      <div style={{ margin: '0.6rem 0' }}>
+                        <div className="fc-goal-header" style={{ fontSize: 12 }}>
+                          <span>Fulfilled: <strong>{fulfilled} / {required} {unit}</strong></span>
+                          <span><strong>{percent}%</strong></span>
+                        </div>
+                        <div className="fc-progress-track">
+                          <div className="fc-progress-fill" style={{ width: `${percent}%` }} />
+                        </div>
+                        {remaining > 0 && request.status !== 'Cancelled' && (
+                          <div style={{ fontSize: 11.5, color: 'var(--gray)', marginTop: 4 }}>
+                            {remaining} {unit} remaining
+                          </div>
+                        )}
+                      </div>
                       <p>
                         <strong>Urgency:</strong> 
                         <span className={`urgency-badge ${getUrgencyBadge(request.urgency)}`}>
@@ -673,7 +1013,8 @@ const SeekerDashboard = ({ user, onLogout, onUpdateUser }) => {
                       )}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
                 
                 {requests.length === 0 && (
                   <div className="empty-state">
@@ -1087,50 +1428,59 @@ const SeekerDashboard = ({ user, onLogout, onUpdateUser }) => {
             <section className="community-events">
               <h3 className="section-title-modern">📅 Community Events</h3>
               <div className="partners-grid">
-                <div className="partner-card">
-                  <div className="partner-header">
-                    <h4>Monthly Food Drive</h4>
-                    <span className="partner-status active">Upcoming</span>
-                  </div>
-                  <p><strong>Date:</strong> Next Saturday</p>
-                  <p><strong>Location:</strong> Community Center</p>
-                  <p><strong>Volunteers Needed:</strong> 25</p>
-                  <div className="partner-actions">
-                    <button>View Details</button>
-                    <button>Register</button>
-                  </div>
-                </div>
-                
-                <div className="partner-card">
-                  <div className="partner-header">
-                    <h4>Partner Appreciation Day</h4>
-                    <span className="partner-status pending">Planning</span>
-                  </div>
-                  <p><strong>Date:</strong> Next Month</p>
-                  <p><strong>Expected Attendance:</strong> 150</p>
-                  <p><strong>Status:</strong> In Planning</p>
-                  <div className="partner-actions">
-                    <button>View Details</button>
-                    <button>Help Plan</button>
-                  </div>
-                </div>
-                
-                <div className="partner-card">
-                  <div className="partner-header">
-                    <h4>Volunteer Training</h4>
-                    <span className="partner-status active">Ongoing</span>
-                  </div>
-                  <p><strong>Next Session:</strong> This Friday</p>
-                  <p><strong>Duration:</strong> 2 hours</p>
-                  <p><strong>Spots Available:</strong> 12</p>
-                  <div className="partner-actions">
-                    <button>View Details</button>
-                    <button>Sign Up</button>
-                  </div>
-                </div>
+                {COMMUNITY_EVENTS.map((evt) => {
+                  const isRegistered = registeredEventIds.includes(evt.id);
+                  const remaining =
+                    evt.spotsLabel === 'Expected Attendance'
+                      ? evt.volunteersNeeded
+                      : Math.max(0, evt.volunteersNeeded - (isRegistered ? 1 : 0));
+                  return (
+                    <div className="partner-card" key={evt.id}>
+                      <div className="partner-header">
+                        <h4>{evt.title}</h4>
+                        <span className={`partner-status ${isRegistered ? 'active' : evt.statusClass}`}>
+                          {isRegistered ? 'Registered' : evt.status}
+                        </span>
+                      </div>
+                      <p><strong>Date:</strong> {evt.date}</p>
+                      <p><strong>Location:</strong> {evt.location}</p>
+                      <p>
+                        <strong>{evt.spotsLabel || 'Volunteers Needed'}:</strong> {remaining}
+                      </p>
+                      <div className="partner-actions">
+                        <button type="button" onClick={() => setSelectedEvent(evt)}>
+                          View Details
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleEventRegistration(evt)}
+                          style={
+                            isRegistered
+                              ? { backgroundColor: 'var(--pale-green)', color: 'var(--primary-green)', fontWeight: 700 }
+                              : undefined
+                          }
+                        >
+                          {isRegistered ? 'Registered ✓' : evt.actionLabel}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </section>
           </>
+        )}
+
+        {activeTab === 'report' && (
+          <ReportIssueSection
+            user={user}
+            onNotify={(notif) => {
+              const userKey = user.email || user.id;
+              const next = [notif, ...notifications];
+              setNotifications(next);
+              localStorage.setItem(`notifications_${userKey}`, JSON.stringify(next));
+            }}
+          />
         )}
 
         {activeTab === 'profile' && (
@@ -1138,6 +1488,163 @@ const SeekerDashboard = ({ user, onLogout, onUpdateUser }) => {
         )}
         </main>
       </div>
+
+      {/* Donor Contact Profile Modal */}
+      {contactDonorsModal && (
+        <div className="modal-overlay" onClick={() => setContactDonorsModal(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+            <div className="modal-header">
+              <h3 className="modal-title">Donor Contact Details</h3>
+              <button
+                type="button"
+                className="modal-close"
+                onClick={() => setContactDonorsModal(null)}
+                aria-label="Close modal"
+              >
+                ×
+              </button>
+            </div>
+            <p style={{ marginBottom: '1rem', fontSize: 13.5, color: 'var(--gray)' }}>
+              Request: <strong style={{ color: 'var(--text-dark)' }}>{contactDonorsModal.request.foodType}</strong>
+            </p>
+            {contactDonorsModal.donors.length === 0 ? (
+              <div className="fc-empty" style={{ padding: '1.75rem 1rem' }}>
+                <span className="fc-empty-icon"><User size={22} /></span>
+                <h3>No donor has contributed yet</h3>
+                <p>Once a donor contributes to this request, their profile details will appear here automatically.</p>
+              </div>
+            ) : (
+              <div className="fc-recent-list">
+                {contactDonorsModal.donors.map((donor, idx) => (
+                  <div
+                    key={`${donor.email}-${idx}`}
+                    style={{
+                      background: 'var(--surface-canvas)',
+                      border: '1px solid var(--border-color)',
+                      borderRadius: 12,
+                      padding: '1rem',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.5rem'
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <strong style={{ fontSize: 15, color: 'var(--text-dark)' }}>{donor.name}</strong>
+                      {donor.quantity && (
+                        <span className="fc-status fc-status-available">
+                          Contributed {donor.quantity} {donor.unit}
+                        </span>
+                      )}
+                    </div>
+                    <div className="fc-detail-row">
+                      <Building2 size={15} />
+                      <span><strong>Organization:</strong> {donor.organization}</span>
+                    </div>
+                    <div className="fc-detail-row">
+                      <Mail size={15} />
+                      <span>
+                        <strong>Email:</strong>{' '}
+                        {donor.email !== 'Not provided' ? (
+                          <a href={`mailto:${donor.email}`} style={{ color: 'var(--primary-green)' }}>
+                            {donor.email}
+                          </a>
+                        ) : (
+                          donor.email
+                        )}
+                      </span>
+                    </div>
+                    <div className="fc-detail-row">
+                      <Phone size={15} />
+                      <span>
+                        <strong>Phone:</strong>{' '}
+                        {donor.phone !== 'Not provided' ? (
+                          <a href={`tel:${donor.phone}`} style={{ color: 'var(--primary-green)' }}>
+                            {donor.phone}
+                          </a>
+                        ) : (
+                          donor.phone
+                        )}
+                      </span>
+                    </div>
+                    <div className="fc-detail-row">
+                      <MapPin size={15} />
+                      <span><strong>Address:</strong> {donor.address}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="modal-actions" style={{ marginTop: '1.25rem' }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setContactDonorsModal(null)}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Community Event Details Modal */}
+      {selectedEvent && (
+        <div className="modal-overlay" onClick={() => setSelectedEvent(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+            <div className="modal-header">
+              <h3 className="modal-title">{selectedEvent.title}</h3>
+              <button
+                type="button"
+                className="modal-close"
+                onClick={() => setSelectedEvent(null)}
+                aria-label="Close modal"
+              >
+                ×
+              </button>
+            </div>
+            <div className="fc-donation-details" style={{ marginBottom: '1.25rem' }}>
+              <div className="fc-detail-row">
+                <Calendar size={15} />
+                <span><strong>Date:</strong> {selectedEvent.date}</span>
+              </div>
+              <div className="fc-detail-row">
+                <MapPin size={15} />
+                <span><strong>Location:</strong> {selectedEvent.location}</span>
+              </div>
+              <div className="fc-detail-row">
+                <Clock size={15} />
+                <span><strong>Organizer:</strong> {selectedEvent.organizer}</span>
+              </div>
+              <p style={{ margin: '0.5rem 0', fontSize: 14, color: 'var(--dark-gray)', lineHeight: 1.6 }}>
+                {selectedEvent.summary}
+              </p>
+              <ul style={{ paddingLeft: '1.25rem', margin: '0.5rem 0', fontSize: 13.5, color: 'var(--dark-gray)' }}>
+                {selectedEvent.highlights.map((item) => (
+                  <li key={item} style={{ marginBottom: 4 }}>{item}</li>
+                ))}
+              </ul>
+            </div>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={() => setSelectedEvent(null)}
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => handleToggleEventRegistration(selectedEvent)}
+              >
+                {registeredEventIds.includes(selectedEvent.id)
+                  ? 'Cancel Registration'
+                  : selectedEvent.actionLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Create Request Modal */}
       {showModal && (
@@ -1461,6 +1968,34 @@ const SeekerDashboard = ({ user, onLogout, onUpdateUser }) => {
                     {selectedRequest.status}
                   </span>
                 </div>
+
+                {(() => {
+                  const { required, fulfilled, remaining, percent, unit } = getFulfillment(selectedRequest);
+                  return (
+                    <div className="form-group" style={{ gridColumn: '1 / -1' }}>
+                      <label>Fulfillment Progress</label>
+                      <div className="fc-goal-header" style={{ fontSize: 13, marginTop: 6 }}>
+                        <span>Donated: <strong>{fulfilled} / {required} {unit}</strong> ({remaining} {unit} remaining)</span>
+                        <span><strong>{percent}%</strong></span>
+                      </div>
+                      <div className="fc-progress-track">
+                        <div className="fc-progress-fill" style={{ width: `${percent}%` }} />
+                      </div>
+                      {selectedRequest.contributions?.length > 0 && (
+                        <div style={{ marginTop: '0.75rem', fontSize: 13, color: 'var(--dark-gray)' }}>
+                          <strong>Donor Contributions:</strong>
+                          <ul style={{ margin: '0.35rem 0 0', paddingLeft: '1.25rem' }}>
+                            {selectedRequest.contributions.map((c) => (
+                              <li key={c.id}>
+                                <strong>{c.donorName}</strong> contributed {c.quantity} {c.unit || unit}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
                 
                 <div className="form-group">
                   <label>Organization Name</label>
