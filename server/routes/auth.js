@@ -119,6 +119,34 @@ router.post('/login', async (req, res) => {
   }
 });
 
+// Get all users (without passwords, for Admin monitoring)
+router.get('/users', async (req, res) => {
+  try {
+    const users = await User.find().select('-password').sort({ createdAt: -1 });
+    res.json({ success: true, users });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Failed to fetch users', error: error.message });
+  }
+});
+
+// Update user profile
+router.patch('/profile/:userId', async (req, res) => {
+  try {
+    const { name, phone, address, organization } = req.body;
+    const user = await User.findByIdAndUpdate(
+      req.params.userId,
+      { name, phone, address, organization },
+      { new: true }
+    ).select('-password');
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+    res.json({ success: true, user });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Failed to update profile', error: error.message });
+  }
+});
+
 // Get user profile
 router.get('/profile/:userId', async (req, res) => {
   try {

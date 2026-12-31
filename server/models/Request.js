@@ -1,27 +1,45 @@
 const mongoose = require('mongoose');
 
+const contributionSchema = new mongoose.Schema({
+  donorName: String,
+  donorEmail: String,
+  donorPhone: String,
+  donorOrganization: String,
+  donorAddress: String,
+  quantity: Number,
+  unit: String,
+  sourceDonationId: mongoose.Schema.Types.Mixed,
+  contributedAt: String
+}, { _id: false });
+
 const requestSchema = new mongoose.Schema({
+  clientId: {
+    type: String,
+    index: true
+  },
   userId: {
-    type: mongoose.Schema.Types.ObjectId,
-    ref: 'User',
-    required: true
+    type: mongoose.Schema.Types.Mixed
   },
   userEmail: {
+    type: String
+  },
+  ownerEmail: {
     type: String,
-    required: true
+    index: true
+  },
+  ownerName: {
+    type: String
   },
   organization: {
     type: String,
     required: true
   },
   email: {
-    type: String,
-    required: true
+    type: String
   },
   phone: String,
   address: {
-    type: String,
-    required: true
+    type: String
   },
   foodType: {
     type: String,
@@ -31,22 +49,29 @@ const requestSchema = new mongoose.Schema({
     type: String,
     required: true
   },
+  unit: {
+    type: String,
+    default: 'kg'
+  },
+  fulfilledQuantity: {
+    type: Number,
+    default: 0
+  },
+  contributions: [contributionSchema],
   urgency: {
     type: String,
-    required: true,
-    enum: ['low', 'medium', 'high', 'critical']
+    default: 'medium'
   },
   beneficiaries: {
     type: Number,
-    required: true
+    default: 0
   },
   description: String,
   pickupPreference: {
     type: String,
-    default: 'delivery',
-    enum: ['delivery', 'pickup', 'either']
+    default: 'delivery'
   },
-  storageCapacity: Number,
+  storageCapacity: mongoose.Schema.Types.Mixed,
   distance: {
     type: Number,
     default: 5
@@ -60,11 +85,10 @@ const requestSchema = new mongoose.Schema({
     default: false
   },
   paymentMethod: String,
-  paymentDate: Date,
+  paymentDate: String,
   status: {
     type: String,
-    default: 'Pending',
-    enum: ['Pending', 'Matched', 'In Transit', 'Delivered', 'Cancelled']
+    default: 'Pending'
   },
   dateRequested: {
     type: String
@@ -76,10 +100,5 @@ const requestSchema = new mongoose.Schema({
 }, {
   timestamps: true
 });
-
-// Indexes
-requestSchema.index({ userId: 1 });
-requestSchema.index({ userEmail: 1 });
-requestSchema.index({ status: 1 });
 
 module.exports = mongoose.model('Request', requestSchema);

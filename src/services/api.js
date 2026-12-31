@@ -64,11 +64,54 @@ export const authAPI = {
   getProfile: async (userId) => {
     return await apiCall(`/auth/profile/${userId}`);
   },
+
+  /**
+   * Update user profile
+   */
+  updateProfile: async (userId, updates) => {
+    return await apiCall(`/auth/profile/${userId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(updates),
+    });
+  },
+
+  /**
+   * Get all registered users (Admin monitoring)
+   */
+  getAllUsers: async () => {
+    return await apiCall('/auth/users');
+  },
 };
 
 // ==================== DONATIONS ====================
 
 export const donationsAPI = {
+  /**
+   * Get all donations across platform
+   */
+  getAllDonations: async () => {
+    return await apiCall('/donations');
+  },
+
+  /**
+   * Upsert/sync donation by clientId
+   */
+  syncDonation: async (donationData) => {
+    return await apiCall('/donations/sync', {
+      method: 'POST',
+      body: JSON.stringify(donationData),
+    });
+  },
+
+  /**
+   * Delete donation by clientId
+   */
+  deleteByClientId: async (clientId) => {
+    return await apiCall(`/donations/client/${encodeURIComponent(clientId)}`, {
+      method: 'DELETE',
+    });
+  },
+
   /**
    * Get all donations for a user
    */
@@ -109,6 +152,23 @@ export const donationsAPI = {
 // ==================== REQUESTS ====================
 
 export const requestsAPI = {
+  /**
+   * Get all requests across platform
+   */
+  getAllRequests: async () => {
+    return await apiCall('/requests');
+  },
+
+  /**
+   * Upsert/sync request by clientId
+   */
+  syncRequest: async (requestData) => {
+    return await apiCall('/requests/sync', {
+      method: 'POST',
+      body: JSON.stringify(requestData),
+    });
+  },
+
   /**
    * Get all requests for a user
    */
@@ -233,6 +293,20 @@ export const notificationsAPI = {
   },
 };
 
+// ==================== ISSUE REPORTS ====================
+
+export const reportsAPI = {
+  getAllReports: async () => {
+    return await apiCall('/reports');
+  },
+  syncReport: async (reportData) => {
+    return await apiCall('/reports/sync', {
+      method: 'POST',
+      body: JSON.stringify(reportData),
+    });
+  },
+};
+
 // ==================== HEALTH CHECK ====================
 
 export const healthCheck = async () => {
@@ -245,5 +319,6 @@ export default {
   requests: requestsAPI,
   messages: messagesAPI,
   notifications: notificationsAPI,
+  reports: reportsAPI,
   healthCheck,
 };

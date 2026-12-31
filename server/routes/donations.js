@@ -2,6 +2,42 @@ const express = require('express');
 const router = express.Router();
 const Donation = require('../models/Donation');
 
+// Get all donations (for recipients browsing & admin monitoring)
+router.get('/', async (req, res) => {
+  try {
+    const donations = await Donation.find().sort({ createdAt: -1 });
+    res.json({ success: true, donations });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Failed to get donations', error: error.message });
+  }
+});
+
+// Upsert/sync donation by clientId
+router.post('/sync', async (req, res) => {
+  try {
+    const data = req.body;
+    const clientId = String(data.clientId || data.id || Date.now());
+    const donation = await Donation.findOneAndUpdate(
+      { clientId },
+      { ...data, clientId, userEmail: data.userEmail || data.donorEmail || '' },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    );
+    res.status(201).json({ success: true, donation });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Failed to sync donation', error: error.message });
+  }
+});
+
+// Delete donation by clientId
+router.delete('/client/:clientId', async (req, res) => {
+  try {
+    await Donation.findOneAndDelete({ clientId: String(req.params.clientId) });
+    res.json({ success: true, message: 'Donation deleted' });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Failed to delete donation', error: error.message });
+  }
+});
+
 // Get all donations for a user
 router.get('/user/:userEmail', async (req, res) => {
   try {

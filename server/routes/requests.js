@@ -2,6 +2,32 @@ const express = require('express');
 const router = express.Router();
 const Request = require('../models/Request');
 
+// Get all requests (for donors fulfilling & admin monitoring)
+router.get('/', async (req, res) => {
+  try {
+    const requests = await Request.find().sort({ createdAt: -1 });
+    res.json({ success: true, requests });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Failed to get requests', error: error.message });
+  }
+});
+
+// Upsert/sync request by clientId
+router.post('/sync', async (req, res) => {
+  try {
+    const data = req.body;
+    const clientId = String(data.clientId || data.id || Date.now());
+    const request = await Request.findOneAndUpdate(
+      { clientId },
+      { ...data, clientId, userEmail: data.userEmail || data.ownerEmail || data.email || '' },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    );
+    res.status(201).json({ success: true, request });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Failed to sync request', error: error.message });
+  }
+});
+
 // Get all requests for a user
 router.get('/user/:userEmail', async (req, res) => {
   try {

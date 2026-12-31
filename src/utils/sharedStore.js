@@ -4,10 +4,21 @@
  * within the same tab (custom event) and across tabs (storage event).
  */
 
+import { donationsAPI, requestsAPI, reportsAPI, notificationsAPI } from '../services/api.js';
+
 const KEYS = {
   DONATIONS: 'foodconnect_shared_donations',
   REQUESTS: 'foodconnect_shared_requests',
   REPORTS: 'foodconnect_shared_reports'
+};
+
+// Fire-and-forget MongoDB mirror (keeps localStorage real-time even if API is offline)
+const mirrorToDB = (fn) => {
+  Promise.resolve()
+    .then(fn)
+    .catch((err) => {
+      console.warn('MongoDB sync skipped:', err.message);
+    });
 };
 
 export const SYNC_EVENT = 'foodconnect:sync';
@@ -59,18 +70,21 @@ export const saveSharedDonations = (list) => {
 export const upsertSharedDonation = (donation) => {
   const list = getSharedDonations();
   const idx = list.findIndex((d) => d.id === donation.id);
+  const record = idx !== -1 ? { ...list[idx], ...donation } : donation;
   if (idx !== -1) {
-    list[idx] = { ...list[idx], ...donation };
+    list[idx] = record;
   } else {
-    list.unshift(donation);
+    list.unshift(record);
   }
   saveSharedDonations(list);
+  mirrorToDB(() => donationsAPI.syncDonation({ ...record, clientId: String(record.id) }));
   return list;
 };
 
 export const removeSharedDonation = (donationId) => {
   const list = getSharedDonations().filter((d) => d.id !== donationId);
   saveSharedDonations(list);
+  mirrorToDB(() => donationsAPI.deleteByClientId(String(donationId)));
   return list;
 };
 
@@ -106,6 +120,7 @@ export const claimSharedDonation = (donationId, recipientUser) => {
   }
 
   notifySync();
+  mirrorToDB(() => donationsAPI.syncDonation({ ...updatedDonation, clientId: String(updatedDonation.id) }));
   return updatedDonation;
 };
 
@@ -139,6 +154,7 @@ export const upsertSharedRequest = (request) => {
     list.unshift(normalized);
   }
   saveSharedRequests(list);
+  mirrorToDB(() => requestsAPI.syncRequest({ ...normalized, clientId: String(normalized.id) }));
   return list;
 };
 
@@ -196,6 +212,7 @@ export const contributeToSharedRequest = (requestId, amount, donorUser, sourceDo
   }
 
   notifySync();
+  mirrorToDB(() => requestsAPI.syncRequest({ ...updatedRequest, clientId: String(updatedRequest.id) }));
   return updatedRequest;
 };
 
@@ -231,6 +248,15 @@ const pushUserNotification = (userEmail, notification) => {
       ...existing
     ];
     localStorage.setItem(key, JSON.stringify(next));
+    mirrorToDB(() =>
+      notificationsAPI.createNotification({
+        userEmail: userEmail.toLowerCase(),
+        type: notification.type || 'info',
+        title: notification.title || 'Notification',
+        message: notification.message || '',
+        read: false
+      })
+    );
   } catch {
     // ignore parse errors
   }
@@ -271,6 +297,7 @@ export const submitSharedReport = (report) => {
   });
 
   notifySync();
+  mirrorToDB(() => reportsAPI.syncReport({ ...entry, clientId: String(entry.id) }));
   return entry;
 };
 
@@ -318,5 +345,6 @@ export const updateSharedReport = (reportId, { status, replyText, adminUser }) =
   }
 
   notifySync();
+  mirrorToDB(() => reportsAPI.syncReport({ ...updated, clientId: String(updated.id) }));
   return updated;
 };

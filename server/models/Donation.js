@@ -1,14 +1,22 @@
 const mongoose = require('mongoose');
 
 const donationSchema = new mongoose.Schema({
+  clientId: {
+    type: String,
+    index: true
+  },
   userId: {
-    type: mongoose.Schema.Types.ObjectId,
-    ref: 'User',
-    required: true
+    type: mongoose.Schema.Types.Mixed
   },
   userEmail: {
+    type: String
+  },
+  donorName: {
+    type: String
+  },
+  donorEmail: {
     type: String,
-    required: true
+    index: true
   },
   foodType: {
     type: String,
@@ -20,12 +28,10 @@ const donationSchema = new mongoose.Schema({
   },
   unit: {
     type: String,
-    required: true,
     default: 'kg'
   },
   expiryDate: {
-    type: String,
-    required: true
+    type: String
   },
   location: {
     type: String,
@@ -36,16 +42,19 @@ const donationSchema = new mongoose.Schema({
   },
   status: {
     type: String,
-    default: 'Available',
-    enum: ['Available', 'Pending', 'Collected', 'Delivered', 'Expired']
+    default: 'available'
+  },
+  claimedBy: {
+    type: String
+  },
+  claimedByEmail: {
+    type: String
+  },
+  claimedAt: {
+    type: String
   }
 }, {
   timestamps: true
 });
-
-// Indexes
-donationSchema.index({ userId: 1 });
-donationSchema.index({ userEmail: 1 });
-donationSchema.index({ status: 1 });
 
 module.exports = mongoose.model('Donation', donationSchema);

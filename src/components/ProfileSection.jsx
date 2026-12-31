@@ -12,6 +12,7 @@ import {
   Shield
 } from 'lucide-react';
 import { updateUserProfile } from '../utils/database.js';
+import { authAPI } from '../services/api.js';
 
 const ROLE_LABELS = {
   donor: 'Food Donor',
@@ -98,6 +99,11 @@ const ProfileSection = ({ user, onUpdateUser }) => {
     // Persist in foodconnect_users if this account exists in localStorage
     if (user?.id) {
       updateUserProfile(user.id, updates);
+      if (!String(user.id).startsWith('demo-')) {
+        authAPI.updateProfile(user.id, updates).catch((err) => {
+          console.warn('MongoDB profile update skipped:', err.message);
+        });
+      }
     }
 
     const updatedUser = {
