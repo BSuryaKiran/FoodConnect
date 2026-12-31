@@ -13,8 +13,8 @@ export default defineConfig({
   plugins: [react()],
   
   // Base public path for the application
-  // Used when deploying to GitHub Pages or subdirectories
-  base: '/FoodConnect/',
+  // Set to '/' for Netlify / root-domain deployments
+  base: '/',
   
   // Development server configuration
   server: {
